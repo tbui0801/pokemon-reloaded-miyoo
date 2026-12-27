@@ -660,9 +660,7 @@ impl Game {
                 if self.gb_script_skipped(*script_id as i32) {
                     return Ok(Default::default());
                 }
-                if let Some(Some(script)) = self.assets.scripts.get(*script_id) {
-                    let instructions = script.compiled.clone();
-
+                if let Some(instructions) = self.script_code(*script_id)? {
                     let mut arg_values: [Value; 16] = Default::default();
                     for (src, dest) in args.iter().zip(arg_values.iter_mut()) {
                         *dest = self.eval(src, context)?;

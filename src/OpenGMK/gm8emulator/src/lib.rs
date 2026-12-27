@@ -21,13 +21,18 @@ mod instance;
 mod instancelist;
 mod math;
 mod mods;
+#[cfg(all(target_os = "linux", target_arch = "arm"))]
+pub mod miyoo;
+#[cfg(unix)]
+pub mod media;
+pub mod pack;
 mod reloaded_online;
 mod render;
 mod tile;
 mod types;
 pub mod ui_assets;
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(all(target_os = "linux", not(target_arch = "arm")), target_os = "windows"))]
 pub(crate) mod gamepad;
 mod util;
 
@@ -50,3 +55,6 @@ pub use main_impl::{help, run_game};
 
 #[cfg(target_os = "android")]
 pub use android_main::android_entry;
+
+#[cfg(target_os = "linux")]
+pub mod probe;

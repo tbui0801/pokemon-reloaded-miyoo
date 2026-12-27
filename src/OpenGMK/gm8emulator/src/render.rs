@@ -1,7 +1,10 @@
 //! Game rendering functionality
 
 pub mod atlas;
+#[cfg(not(all(target_os = "linux", target_arch = "arm")))]
 pub mod opengl;
+#[cfg(all(target_os = "linux", target_arch = "arm"))]
+mod soft;
 
 use crate::types::Colour;
 use atlas::{AtlasRect, AtlasRef};
@@ -796,9 +799,16 @@ impl Default for RendererOptions {
 
 impl Renderer {
     pub fn new(backend: (), connection: &Connection, options: &RendererOptions, window: &Window, clear_colour: Colour) -> Result<Self, String> {
-        Ok(Self(Box::new(match backend {
-            () => opengl::RendererImpl::new(options, connection, window, clear_colour)?,
-        })))
+        #[cfg(not(all(target_os = "linux", target_arch = "arm")))]
+        {
+            let () = backend;
+            Ok(Self(Box::new(opengl::RendererImpl::new(options, connection, window, clear_colour)?)))
+        }
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        {
+            let _ = (backend, connection, window);
+            Ok(Self(Box::new(soft::RendererImpl::new(options, clear_colour)?)))
+        }
     }
 
     pub fn max_texture_size(&self) -> u32 {

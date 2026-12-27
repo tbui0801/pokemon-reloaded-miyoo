@@ -19,7 +19,11 @@ use udon::source::{ChannelCount, Sample, SampleRate, Source};
 
 use super::{make_volume, SoundParams};
 
+#[cfg(not(all(target_os = "linux", target_arch = "arm")))]
 const SAMPLE_RATE: u32 = 44100;
+/// The rate the sound card gets, so songs are not resampled on top of being synthesized.
+#[cfg(all(target_os = "linux", target_arch = "arm"))]
+const SAMPLE_RATE: u32 = crate::miyoo::SAMPLE_RATE;
 const CHANNELS: u16 = 2;
 /// Scratch space for one mixer block, so the first callback after a song change does not have to
 /// grow the buffers.
@@ -160,7 +164,14 @@ pub struct MidiSource {
 impl MidiSource {
     fn new(data: &[u8], looping: bool) -> Option<Self> {
         let soundfont = shared_soundfont()?;
-        let settings = SynthesizerSettings::new(i32::try_from(SAMPLE_RATE).ok()?);
+        #[allow(unused_mut)]
+        let mut settings = SynthesizerSettings::new(i32::try_from(SAMPLE_RATE).ok()?);
+        // Both cost as much as the notes themselves.
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        {
+            settings.enable_reverb_and_chorus = false;
+            settings.maximum_polyphony = 40;
+        }
         let synthesizer = Synthesizer::new(&soundfont, &settings).ok()?;
         let midi = Arc::new(parse(data).ok()?);
 

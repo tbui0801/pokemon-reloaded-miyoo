@@ -500,7 +500,7 @@ pub fn skip_line(f: impl Read) -> io::Result<()> {
 }
 
 pub fn file_exists(path: &str) -> bool {
-    Path::new(path).is_file()
+    crate::media::exists(path) || Path::new(path).is_file()
 }
 
 fn redirect_online_mutation(path: &str) -> std::borrow::Cow<'_, str> {
@@ -562,12 +562,18 @@ pub fn delete(path: &str) -> Result<()> {
 }
 
 pub fn load_image(path: &str) -> Result<RgbaImage> {
-    Ok(image::open(path)?.into_rgba8())
+    let data = crate::media::read(path)?;
+    // As `image::open` does, go by the extension first.
+    let image = match ImageFormat::from_path(path) {
+        Ok(format) => image::load_from_memory_with_format(&data, format)?,
+        Err(_) => image::load_from_memory(&data)?,
+    };
+    Ok(image.into_rgba8())
 }
 
 pub fn load_animation(path: &str, imgnumb: usize) -> Result<Vec<RgbaImage>> {
     if ImageFormat::from_path(path)? == ImageFormat::Gif {
-        GifDecoder::new(BufReader::new(File::open(path)?))?
+        GifDecoder::new(io::Cursor::new(crate::media::read(path)?))?
             .into_frames()
             .map(|r| r.map(|f| f.into_buffer()).map_err(Error::from))
             .collect()

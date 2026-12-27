@@ -92,6 +92,7 @@ fn assert_ver_multiple(got: u32, expected: &[u32]) -> Result<(), Error> {
 
 /// A string of characters encoded as UTF-8.
 #[derive(Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PascalString(pub Box<[u8]>);
 
 impl fmt::Debug for PascalString {

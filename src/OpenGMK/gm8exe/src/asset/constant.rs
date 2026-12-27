@@ -1,5 +1,6 @@
 use crate::asset::PascalString;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Constant {
     /// The asset name present in GML and the editor.
     pub name: PascalString,

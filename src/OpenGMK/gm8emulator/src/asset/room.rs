@@ -24,6 +24,21 @@ pub struct Room {
     pub views: Vec<View>,
     pub instances: Vec<Instance>,
     pub tiles: Vec<Tile>,
+    /// Set while `instances` and `tiles` leave out what is still in the pack file.
+    #[serde(skip)]
+    pub paged: Option<crate::pack::Token>,
+}
+
+impl Room {
+    /// Brings in the instances and tiles that were left in the pack, ahead of any added since.
+    pub fn load_contents(&mut self, compiler: &mut gml::Compiler) -> Result<(), String> {
+        let Some(token) = self.paged.take() else { return Ok(()) };
+        let full = token.load_room().map_err(|e| format!("could not read room {}: {}", self.name, e))?;
+        let added = std::mem::take(&mut self.instances);
+        self.instances = full.instances.iter().map(|i| Instance::new(i, compiler)).chain(added).collect();
+        self.tiles = full.tiles.iter().map(Tile::new).collect();
+        Ok(())
+    }
 }
 
 /// An instance stored in a Room
@@ -38,4 +53,22 @@ pub struct Instance {
     pub yscale: f64,
     pub blend: u32,
     pub angle: f64,
+}
+
+impl Instance {
+    pub fn new(i: &gm8exe::asset::room::Instance, compiler: &mut gml::Compiler) -> Self {
+        Self {
+            x: i.x,
+            y: i.y,
+            object: i.object,
+            id: i.id,
+            creation: compiler
+                .compile(&i.creation_code.0)
+                .map_err(|e| format!("Compiler error in creation code of instance {}: {}", i.id, e)),
+            xscale: i.xscale,
+            yscale: i.yscale,
+            blend: i.blend,
+            angle: i.angle,
+        }
+    }
 }

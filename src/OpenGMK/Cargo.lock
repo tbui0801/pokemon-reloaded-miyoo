@@ -399,6 +399,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
+name = "font8x8"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "875488b8711a968268c7cf5d139578713097ca4635a76044e8fe8eedf831d07e"
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -528,6 +534,7 @@ dependencies = [
  "crc32fast",
  "encoding_rs",
  "flate2",
+ "font8x8",
  "getopts",
  "getrandom",
  "gilrs",
@@ -568,6 +575,7 @@ dependencies = [
  "byteorder",
  "flate2",
  "rayon",
+ "serde",
 ]
 
 [[package]]
@@ -1049,6 +1057,17 @@ checksum = "49203cdcae0030493bad186b28da2fa25645fa276a51b6fec8010d281e02ef79"
 dependencies = [
  "dlv-list",
  "hashbrown 0.14.5",
+]
+
+[[package]]
+name = "packer"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "byteorder",
+ "flate2",
+ "gm8exe",
+ "lzzzz",
 ]
 
 [[package]]

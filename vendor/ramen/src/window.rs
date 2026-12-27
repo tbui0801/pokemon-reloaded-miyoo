@@ -74,7 +74,7 @@ impl Window {
 
     /// The raw platform window handle: an `ANativeWindow*`. Mostly useful for creating a
     /// GL context yourself.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "arm")))]
     pub fn xid(&self) -> *mut std::ffi::c_void {
         self.0.xid()
     }
@@ -183,7 +183,7 @@ impl Window {
     }
 
     /// Returns the X11 xid of this window. This function is only available on Linux backends.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_arch = "arm")))]
     pub fn xid(&self) -> crate::platform::linux::xcb_window_t {
         self.0.xid()
     }

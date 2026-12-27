@@ -162,7 +162,7 @@ fn session_api() -> Api {
     Api::Dummy
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", all(target_os = "linux", target_arch = "arm"))))]
 fn session_api() -> Api {
     Api::SoundIo
 }
@@ -231,14 +231,46 @@ impl AudioManager {
         {
             Self::new_android(do_output)
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        {
+            let _ = capture_audio;
+            Self::new_miyoo(do_output)
+        }
+        #[cfg(not(any(target_os = "android", all(target_os = "linux", target_arch = "arm"))))]
         {
             Self::new_desktop(do_output, capture_audio)
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    fn new_miyoo(do_output: bool) -> Self {
+        // Most of the game's sounds are 44.1 kHz, so this rate skips resampling them.
+        let sample_rate = SampleRate::new(crate::miyoo::SAMPLE_RATE).unwrap();
+        let channels = ChannelCount::new(2).unwrap();
+        let global_volume = Arc::new(AtomicU32::from(1.0f32.to_bits()));
+        let gb_audio = Arc::new(GbAudioParams::default());
+        let (mut mixer, mixer_handle) = Mixer::new(sample_rate, channels, global_volume.clone(), gb_audio.clone());
+        crate::miyoo::start_audio(move |buffer| {
+            mixer.write_samples(buffer);
+        });
+        Self {
+            mixer: None,
+            sample_sender: None,
+            mixer_handle,
+            mixer_channel_count: channels,
+            mixer_sample_rate: sample_rate,
+            do_output,
+            global_volume,
+            gb_audio,
+            end_times: HashMap::new(),
+            multimedia_end: None,
+            audio_recorder: None,
+            aaudio_stream: None,
+        }
+    }
+
     /// Desktop audio: pulls from the mixer with udon's SoundIo session.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", all(target_os = "linux", target_arch = "arm"))))]
     fn new_desktop(do_output: bool, capture_audio: bool) -> Self {
         // TODO: not all these unwraps
         let session = Session::new(session_api()).unwrap();

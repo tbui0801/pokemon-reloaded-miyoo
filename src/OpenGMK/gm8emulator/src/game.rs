@@ -141,6 +141,7 @@ mod game_epoch_serde {
 /// Structure which contains all the components of a game.
 pub struct Game {
     pub compiler: Compiler,
+    pub script_cache: asset::script::ScriptCache,
     pub text_files: HandleArray<file::TextHandle, 32>,
     pub binary_files: HandleArray<file::BinaryHandle, 32>,
     pub rand: Random,
@@ -325,10 +326,10 @@ pub struct Game {
     /// Reasignación de teclas guardada por el launcher (`controls.conf`), ya traducida a vk.
     pub key_remap: std::collections::HashMap<u8, u8>,
     /// Estado del mando físico (solo escritorio). `None` si no hay ninguno conectado.
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(all(target_os = "linux", not(target_arch = "arm")), target_os = "windows"))]
     pub gamepads: Option<crate::gamepad::Gamepads>,
     /// Qué teclas del mando están pulsadas ahora, para no repetir eventos.
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(all(target_os = "linux", not(target_arch = "arm")), target_os = "windows"))]
     pub pad_held: std::collections::HashSet<u8>,
     pub window_offset_spoof: (i32, i32),
     pub window_is_logical_dpi: bool,
@@ -790,7 +791,7 @@ impl Game {
         let window_icons = !settings.dont_show_buttons;
 
         let connection = ramen::connection::Connection::new()?;
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", not(target_arch = "arm")))]
         unsafe {
             let display = connection.xdisplay();
             let screen = connection.xscreenid();
@@ -820,7 +821,7 @@ impl Game {
             });
 
         // if linux... pass visual...
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", not(target_arch = "arm")))]
         unsafe {
             let glx = crate::render::opengl::glx::GLX.as_ref().unwrap();
             builder = builder.depth(glx.depth).visual(glx.visual);
@@ -1249,15 +1250,11 @@ impl Game {
                         Some(text) => text.as_bytes(),
                         None => &b.source.0,
                     };
-                    let compiled = match compiler.compile(source) {
-                        Ok(s) => s,
-                        Err(e) => return Err(format!("Compiler error in script {}: {}", b.name, e)),
-                    };
-                    Ok(Box::new(Script { name: b.name.into(), source: b.source.into(), compiled }))
+                    // Compiled on first use: see `asset::script`.
+                    Box::new(Script::new(b.name.into(), source))
                 })
-                .transpose()
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Vec<_>>();
 
         let timelines = timelines
             .into_iter()
@@ -1355,7 +1352,8 @@ impl Game {
 
         let rooms = rooms
             .into_iter()
-            .map(|t| {
+            .enumerate()
+            .map(|(room_id, t)| {
                 t.map(|b| {
                     let creation_code = compiler
                         .compile(&b.creation_code.0)
@@ -1431,45 +1429,9 @@ impl Game {
                             })
                             .collect::<Vec<_>>()
                             .into(),
-                        instances: b
-                            .instances
-                            .into_iter()
-                            .map(|i| room::Instance {
-                                x: i.x,
-                                y: i.y,
-                                object: i.object,
-                                id: i.id,
-                                creation: compiler.compile(&i.creation_code.0).map_err(|e| {
-                                    format!("Compiler error in creation code of instance {}: {}", i.id, e)
-                                }),
-                                xscale: i.xscale,
-                                yscale: i.yscale,
-                                blend: i.blend,
-                                angle: i.angle,
-                            })
-                            .collect::<Vec<_>>()
-                            .into(),
-                        tiles: b
-                            .tiles
-                            .into_iter()
-                            .map(|t| tile::Tile {
-                                x: Cell::new(t.x.into()),
-                                y: Cell::new(t.y.into()),
-                                background_index: Cell::new(t.source_bg),
-                                tile_x: Cell::new(t.tile_x as _),
-                                tile_y: Cell::new(t.tile_y as _),
-                                width: Cell::new(t.width as _),
-                                height: Cell::new(t.height as _),
-                                depth: Cell::new(t.depth.into()),
-                                id: Cell::new(t.id),
-                                alpha: Cell::new(Real::from(t.blend >> 24) / Real::from(255)),
-                                blend: Cell::new((t.blend & 0xFFFFFF) as i32),
-                                xscale: Cell::new(t.xscale.into()),
-                                yscale: Cell::new(t.yscale.into()),
-                                visible: Cell::new(true),
-                            })
-                            .collect::<Vec<_>>()
-                            .into(),
+                        instances: b.instances.iter().map(|i| room::Instance::new(i, &mut compiler)).collect(),
+                        tiles: b.tiles.iter().map(tile::Tile::new).collect(),
+                        paged: crate::pack::room_token(room_id),
                     })
                 })
             })
@@ -1489,6 +1451,7 @@ impl Game {
         let roz_online = external::roz_net::RozRuntime::new(program_directory);
         let mut game = Self {
             compiler,
+            script_cache: Default::default(),
             text_files: HandleArray::new(),
             binary_files: HandleArray::new(),
             rand,
@@ -1682,9 +1645,9 @@ impl Game {
             window_sizeable: settings.allow_resize,
             window_visible: true,
             key_remap: std::collections::HashMap::new(),
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(any(all(target_os = "linux", not(target_arch = "arm")), target_os = "windows"))]
             gamepads: crate::gamepad::Gamepads::new(),
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(any(all(target_os = "linux", not(target_arch = "arm")), target_os = "windows"))]
             pad_held: std::collections::HashSet::new(),
         };
 
@@ -1867,6 +1830,8 @@ impl Game {
         } else {
             return Err(gml::Error::NonexistentAsset(asset::Type::Room, room_id).into());
         };
+        let mut room = room;
+        room.load_contents(&mut self.compiler)?;
 
         // The online socket is opt-in and waits for Cargar partida. Start it
         // when the loaded save reaches a gameplay room (some load paths change
@@ -2480,7 +2445,7 @@ impl Game {
 
     /// The id of the modal the game is drawing, or a negative code when it cannot be read:
     /// -1 nothing open, -2 the variable is unknown to the compiler, -3 not present in the globals.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "arm")))]
     fn modal_system(&self) -> i32 {
         let Some(field_id) = self.compiler.find_field_id(f3r::global::DRAW_MODAL_SYSTEM) else {
             return -2
@@ -2518,9 +2483,12 @@ impl Game {
 
     /// True while the game is showing its text-entry dialog, the one that draws the on-screen
     /// keyboard. The Android side raises the system keyboard while it is open.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "arm")))]
     fn text_entry_open(&self) -> bool {
-        f3r::script::is_text_entry(self.modal_system())
+        let modal = self.modal_system();
+        // Script numbers differ between builds of the game, so go by name as well.
+        f3r::script::is_text_entry(modal)
+            || self.assets.scripts.get_asset(modal).is_some_and(|s| s.name.as_ref() == b"GetDialogString")
     }
 
     /// Slides the picture when the system keyboard comes or goes.
@@ -2713,6 +2681,13 @@ impl Game {
             return Ok(())
         }
 
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        while let Some(code) = crate::miyoo::due_test_code() {
+            let handle = self.room.instance_list.iter_by_drawing().next(&self.room.instance_list).unwrap_or(0);
+            let mut context = Context::with_single_instance(handle);
+            let result = self.execute_string(&mut context, &[gml::Value::Str(code.as_str().into())]);
+            eprintln!("[test] {} -> {:?}", code, result);
+        }
         // The touch overlay shows different controls depending on where we are in the game.
         #[cfg(target_os = "android")]
         self.sync_overlay();
@@ -3359,13 +3334,14 @@ impl Game {
         Some(self.room.instance_list.get(handle).sprite_index.get())
     }
 
+    /// The compiled code of a script, compiling it if this is its first call in a while.
+    pub(crate) fn script_code(&mut self, id: usize) -> gml::Result<Option<Rc<[gml::runtime::Instruction]>>> {
+        self.script_cache.get(&self.assets.scripts, id, &mut self.compiler)
+    }
+
     fn run_instance_script(&mut self, handle: usize, name: &[u8]) -> gml::Result<()> {
-        let Some(script) = self.assets.scripts.iter().find_map(|script| {
-            script
-                .as_ref()
-                .filter(|script| script.name.as_ref() == name)
-                .map(|script| script.compiled.clone())
-        }) else {
+        let id = self.assets.scripts.iter().position(|s| s.as_ref().is_some_and(|s| s.name.as_ref() == name));
+        let Some(script) = id.map(|id| self.script_code(id)).transpose()?.flatten() else {
             return Ok(())
         };
         let mut context = Context::with_single_instance(handle);
@@ -3616,12 +3592,8 @@ impl Game {
     }
 
     fn run_script_value(&mut self, handle: usize, name: &[u8], args: &[gml::Value]) -> gml::Result<gml::Value> {
-        let Some(script) = self.assets.scripts.iter().find_map(|script| {
-            script
-                .as_ref()
-                .filter(|script| script.name.as_ref() == name)
-                .map(|script| script.compiled.clone())
-        }) else {
+        let id = self.assets.scripts.iter().position(|s| s.as_ref().is_some_and(|s| s.name.as_ref() == name));
+        let Some(script) = id.map(|id| self.script_code(id)).transpose()?.flatten() else {
             return Ok(Default::default())
         };
         let mut context = Context::with_single_instance(handle);
@@ -6085,7 +6057,7 @@ impl Game {
     }
 
     /// Pasa los botones del mando a pulsaciones de teclado, respetando el remapeo del launcher.
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(all(target_os = "linux", not(target_arch = "arm")), target_os = "windows"))]
     fn process_gamepad_events(&mut self) {
         use crate::gamepad::{PadAction, PadKey};
         let Some(pads) = self.gamepads.as_mut() else { return };
@@ -6132,6 +6104,9 @@ impl Game {
         // while it waits inside a text dialog, so the frame already drawn is presented again.
         #[cfg(target_os = "android")]
         self.represent_if_ime_moved();
+        // Opens and closes the on-screen keyboard.
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        crate::touch_controls::set_text_entry(self.text_entry_open());
         self.window.poll_events();
         // Apply releases a previous poll deferred, then snapshot the held state so a press and
         // its release landing in the SAME poll still leaves the button "held" for this poll

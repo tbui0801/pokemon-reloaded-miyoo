@@ -1,4 +1,5 @@
 #[derive(Copy, Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Colour {
     pub r: u8,
     pub g: u8,

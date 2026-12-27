@@ -3288,9 +3288,7 @@ impl Game {
         if self.gb_script_skipped(script_id) {
             return Ok(Default::default());
         }
-        if let Some(script) = self.assets.scripts.get_asset(script_id) {
-            let instructions = script.compiled.clone();
-
+        if let Some(instructions) = usize::try_from(script_id).ok().map(|id| self.script_code(id)).transpose()?.flatten() {
             let mut new_context = Context::copy_with_args(
                 context,
                 [
@@ -7507,6 +7505,9 @@ impl Game {
 
     pub fn io_handle(&mut self, args: &[Value]) -> gml::Result<Value> {
         expect_args!(args, [])?;
+        // The dialogs call this in a tight loop while they wait for a key. Give the core a rest.
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        std::thread::sleep(std::time::Duration::from_millis(4));
         self.process_window_events();
         Ok(Default::default())
     }
@@ -8819,7 +8820,7 @@ impl Game {
     /// Loads a `.gmspr` file (GameMaker's own sprite format) and uploads it to the renderer.
     fn load_gmspr(&mut self, fname: &str) -> Result<Box<asset::Sprite>, String> {
         let path = file::to_path(fname);
-        let bytes = std::fs::read(path.as_ref()).map_err(|e| format!("failed to open '{}': {}", fname, e))?;
+        let bytes = crate::media::read(path.as_ref()).map_err(|e| format!("failed to open '{}': {}", fname, e))?;
         let parsed = parse_gmspr(&bytes).map_err(|e| format!("failed to parse '{}': {}", fname, e))?;
 
         let (origin_x, origin_y) = (parsed.origin_x, parsed.origin_y);
@@ -9444,8 +9445,8 @@ impl Game {
 
     pub fn sound_add(&mut self, args: &[Value]) -> gml::Result<Value> {
         let (fname, kind, preload) = expect_args!(args, [string, int, bool])?;
-        let path_buf = std::path::PathBuf::from(fname.as_ref());
-        let data = match std::fs::read(&path_buf) {
+        let path_buf = std::path::PathBuf::from(file::to_path(&fname).as_ref());
+        let data = match crate::media::read(&path_buf.to_string_lossy()) {
             Ok(b) => b.into_boxed_slice(),
             Err(_) => return Ok((-1).into()),
         };
@@ -9494,7 +9495,7 @@ impl Game {
             // the music outright.
             let path = file::to_path(&fname);
             let path_buf = std::path::PathBuf::from(path.as_ref());
-            let data = match std::fs::read(&path_buf) {
+            let data = match crate::media::read(&path_buf.to_string_lossy()) {
                 Ok(b) => b.into_boxed_slice(),
                 Err(_) => return Ok(0.into()),
             };
@@ -9666,7 +9667,7 @@ impl Game {
 
     pub fn script_get_text(&self, args: &[Value]) -> gml::Result<Value> {
         let script_id = expect_args!(args, [int])?;
-        Ok(self.assets.scripts.get_asset(script_id).map(|s| s.source.clone().into()).unwrap_or("".into()))
+        Ok(self.assets.scripts.get_asset(script_id).map(|s| gml::String::from(s.source()).into()).unwrap_or("".into()))
     }
 
     pub fn script_execute(&mut self, context: &mut Context, args: &[Value]) -> gml::Result<Value> {
@@ -9678,8 +9679,7 @@ impl Game {
             if self.gb_script_skipped(script_id) {
                 return Ok(Default::default());
             }
-            if let Some(script) = self.assets.scripts.get_asset(script_id) {
-                let instructions = script.compiled.clone();
+            if let Some(instructions) = usize::try_from(script_id).ok().map(|id| self.script_code(id)).transpose()?.flatten() {
                 let mut new_args: [Value; 16] = Default::default();
                 for (src, dest) in args[1..].iter().zip(new_args.iter_mut()) {
                     *dest = src.clone();
@@ -10506,6 +10506,7 @@ impl Game {
             ],
             instances: vec![],
             tiles: vec![],
+            paged: None,
         })));
         Ok(room_id.into())
     }
@@ -10566,6 +10567,9 @@ impl Game {
     pub fn room_instance_clear(&mut self, args: &[Value]) -> gml::Result<Value> {
         let room_id = expect_args!(args, [int])?;
         if let Some(room) = self.assets.rooms.get_asset_mut(room_id) {
+            // The tiles left in the pack are still needed, so bring everything in before clearing.
+            room.load_contents(&mut self.compiler)
+                .map_err(|e| gml::Error::FunctionError("room_instance_clear".into(), e))?;
             room.instances.clear();
             Ok(Default::default())
         } else {

@@ -47,3 +47,24 @@ pub struct Tile {
     /// Whether this tile will be drawn
     pub visible: Cell<bool>,
 }
+
+impl Tile {
+    pub fn new(t: &gm8exe::asset::room::Tile) -> Self {
+        Self {
+            x: Cell::new(t.x.into()),
+            y: Cell::new(t.y.into()),
+            background_index: Cell::new(t.source_bg),
+            tile_x: Cell::new(t.tile_x as _),
+            tile_y: Cell::new(t.tile_y as _),
+            width: Cell::new(t.width as _),
+            height: Cell::new(t.height as _),
+            depth: Cell::new(t.depth.into()),
+            id: Cell::new(t.id),
+            alpha: Cell::new(Real::from(t.blend >> 24) / Real::from(255)),
+            blend: Cell::new((t.blend & 0xFFFFFF) as i32),
+            xscale: Cell::new(t.xscale.into()),
+            yscale: Cell::new(t.yscale.into()),
+            visible: Cell::new(true),
+        }
+    }
+}

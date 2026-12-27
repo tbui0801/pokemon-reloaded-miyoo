@@ -66,6 +66,10 @@ pub struct PESection {
     pub disk_address: u32,
 }
 
+/// While this holds a list, `from_exe` appends each asset type's original serialised data to it, in
+/// file order: triggers, sounds, sprites, backgrounds, paths, scripts, fonts, timelines, objects, rooms.
+pub static RAW_ASSETS: std::sync::Mutex<Option<Vec<Vec<Option<Vec<u8>>>>>> = std::sync::Mutex::new(None);
+
 pub fn from_exe<I, F>(mut exe: I, logger: Option<F>, strict: bool, multithread: bool) -> Result<GameAssets, ReaderError>
 where
     F: Copy + Fn(&str),
@@ -453,6 +457,17 @@ where
                 Err(_) => Err(ReaderError::AssetError(Error::MalformedData)),
             }
         };
+
+        if let Some(raw) = RAW_ASSETS.lock().unwrap().as_mut() {
+            let mut refs = io::Cursor::new(*src.get_ref());
+            refs.set_position(src.position());
+            let list = get_asset_refs(&mut refs)?.into_iter().map(|data| -> io::Result<_> {
+                let mut out = Vec::new();
+                inflate(data).read_to_end(&mut out)?;
+                Ok(if out.len() < 4 || out[..4] == [0; 4] { None } else { Some(out.split_off(4)) })
+            });
+            raw.push(list.collect::<io::Result<_>>()?);
+        }
 
         if multithread {
             get_asset_refs(src)?.par_iter().copied().map(to_asset).collect::<Result<Vec<_>, ReaderError>>()

@@ -38,3 +38,9 @@ pokemon-reloaded-*.apk
 
 # Local build output for tools/build-067.sh.
 dist/
+
+# Miyoo port: the game, builds and test output, and artwork taken from the game.
+/miyoo/work/
+/miyoo/app/*.png
+/miyoo/test/fakesdl/*.so.0
+__pycache__/

@@ -1,6 +1,7 @@
 use crate::{asset::PascalString, colour::Colour};
 
 /// The Settings header for a GM8 game
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     /// Start in full-screen mode
     pub fullscreen: bool,
@@ -166,6 +167,7 @@ pub struct Settings {
 
 /// The help dialog box associated with a GM8 game
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GameHelpDialog {
     pub bg_colour: Colour,
     pub new_window: bool,

@@ -31,6 +31,8 @@ fn main() {
 /// Runs the emulator. Kept separate from `main` so the Android entry point can call it too.
 pub fn run_game(args: Vec<String>) -> i32 {
     let process = args[0].clone();
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    crate::miyoo::init();
 
     let mut opts = getopts::Options::new();
     opts.optflag("h", "help", "prints this help message");
@@ -207,7 +209,8 @@ pub fn run_game(args: Vec<String>) -> i32 {
         }
     }
 
-    let mut file = match fs::read(file_path) {
+    let packed = file_path.extension().is_some_and(|e| e == "pak");
+    let mut file = match if packed { Ok(Vec::new()) } else { fs::read(file_path) } {
         Ok(data) => data,
         Err(err) => {
             eprintln!("failed to open '{}': {}", input, err);
@@ -219,8 +222,11 @@ pub fn run_game(args: Vec<String>) -> i32 {
         println!("loading '{}'...", input);
     }
 
+    if packed {
+        crate::media::open(&file_path.with_file_name("media.pak"));
+    }
     #[rustfmt::skip]
-    let assets = gm8exe::reader::from_exe(
+    let assets = if packed { crate::pack::read(file_path).map_err(|e| e.to_string()) } else { gm8exe::reader::from_exe(
         &mut file,                              // mut exe: AsRef<[u8]>
         if verbose {                            // logger: Option<Fn(&str)>
             Some(|s: &str| println!("{}", s))
@@ -229,7 +235,7 @@ pub fn run_game(args: Vec<String>) -> i32 {
         },
         strict,                                 // strict: bool
         multithread,                            // multithread: bool
-    );
+    ).map_err(|e| e.to_string()) };
     let assets = match assets {
         Ok(assets) => assets,
         Err(err) => {
@@ -250,8 +256,10 @@ pub fn run_game(args: Vec<String>) -> i32 {
     // failure here must never stop the game from starting.
     let game_dir = absolute_path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let cache_dir = game_dir.join(crate::ui_assets::CACHE_DIR);
-    if let Err(error) = crate::ui_assets::export_from_assets(&assets, &game_dir, &absolute_path, &cache_dir) {
-        eprintln!("ui-assets: {}", error);
+    if !packed {
+        if let Err(error) = crate::ui_assets::export_from_assets(&assets, &game_dir, &absolute_path, &cache_dir) {
+            eprintln!("ui-assets: {}", error);
+        }
     }
 
     let encoding = encoding_rs::SHIFT_JIS; // TODO: argument

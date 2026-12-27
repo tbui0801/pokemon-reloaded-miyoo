@@ -10,7 +10,7 @@ default-run = "gm8emulator"
 [lib]
 name = "gm8emulator"
 path = "src/lib.rs"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 gl_generator = "0.14"
@@ -22,7 +22,6 @@ winres = "0.1"
 bincode = "1.3.3"
 flate2 = "1.0"
 byteorder = "1.5"
-clipboard = "0.5"
 encoding_rs = "0.8"
 getopts = "0.2"
 getrandom = "0.2"  # 0.3.4
@@ -48,7 +47,7 @@ serde_with = { version = "3.16.1", features = ["alloc", "macros"], default-featu
 time = { version = "0.3.41", features = ["local-offset", "macros"] }
 
 
-[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+[target.'cfg(any(all(target_os = "linux", not(target_arch = "arm")), target_os = "windows"))'.dependencies]
 gilrs = "0.11"
 
 [target.'cfg(all(target_os = "windows"))'.dependencies]
@@ -69,3 +68,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # android-activity initialised, and `jni` 0.21 has the simplest raw call API.
 ndk-context = "0.1"
 jni = "0.21"
+
+[target.'cfg(not(all(target_os = "linux", target_arch = "arm")))'.dependencies]
+clipboard = "0.5"
+
+[target.'cfg(all(target_os = "linux", target_arch = "arm"))'.dependencies]
+font8x8 = "0.3"

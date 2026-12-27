@@ -73,6 +73,24 @@ impl AtlasBuilder {
             return None
         }
 
+        // Without a GPU there is nothing to gain from an atlas: every image is its own texture.
+        if cfg!(all(target_os = "linux", target_arch = "arm")) {
+            let id = self.textures.len();
+            self.textures.push((
+                AtlasRect {
+                    atlas_id: id as u32,
+                    x: 0,
+                    y: 0,
+                    w: width,
+                    h: height,
+                    origin_x: origin_x as f32 / width as f32,
+                    origin_y: origin_y as f32 / height as f32,
+                },
+                data,
+            ));
+            return Some(AtlasRef(id as i32))
+        }
+
         for (id, packer) in self.packers.iter_mut().enumerate() {
             if let Some(rect) = packer.pack(width, height, false) {
                 let (atlas_ref, data) = to_texture(id as _, rect, data, origin_x, origin_y);

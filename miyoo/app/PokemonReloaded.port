@@ -1,0 +1,8 @@
+#!/bin/sh
+# Pokemon Reloaded: a launcher (Onion Ports) that only hands over to App/PokemonReloaded/launch.sh.
+APP=/mnt/SDCARD/App/PokemonReloaded
+GameName="Pokemon Reloaded"
+GameDir="../../../App/PokemonReloaded"
+GameDataFile="launch.sh"
+cd "$APP" || exit 1
+exec sh "$APP/launch.sh"

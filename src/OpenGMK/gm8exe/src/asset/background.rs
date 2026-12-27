@@ -41,7 +41,8 @@ impl Asset for Background {
             let len = reader.read_u32::<LE>()? as usize;
 
             // sanity check
-            if len != (width as usize * height as usize * 4) {
+            // 13 bytes is a reference into a pack file instead of pixels (see gm8emulator/src/pack.rs).
+            if len != 13 && len != (width as usize * height as usize * 4) {
                 return Err(Error::MalformedData)
             }
 
