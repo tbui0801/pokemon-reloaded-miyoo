@@ -24,6 +24,49 @@ use std::{any::type_name, fmt, marker::PhantomData, mem, ops, ptr};
 /// Regarding local, `var x; x = 10` is equivalent to `local.x = 10`.
 pub type ID = i32;
 
+/// Hashes the small numbers that name variables, array elements and objects. The tables of the
+/// standard library use a hash made to resist attacks, which took a good part of each frame.
+#[derive(Clone, Copy, Default)]
+pub struct FastHasher(u32);
+
+impl std::hash::Hasher for FastHasher {
+    fn finish(&self) -> u64 {
+        // The tables use both the lowest and the highest bits.
+        u64::from(self.0 ^ (self.0 >> 15)) | u64::from(self.0) << 32
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.write_u32(u32::from(*b)))
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9E37_79B9);
+    }
+
+    fn write_i32(&mut self, n: i32) {
+        self.write_u32(n as u32)
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.write_u32(n as u32);
+        self.write_u32((n >> 32) as u32);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        #[cfg(target_pointer_width = "32")]
+        self.write_u32(n as u32);
+        #[cfg(not(target_pointer_width = "32"))]
+        self.write_u64(n as u64);
+    }
+
+    fn write_isize(&mut self, n: isize) {
+        self.write_usize(n as usize)
+    }
+}
+
+pub type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+pub type FastSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<FastHasher>>;
+
 /// Stupid hack to make fixed-size arrays ser/de.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ArraySerde<T, const N: usize>(pub [T; N]);

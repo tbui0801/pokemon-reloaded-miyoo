@@ -771,6 +771,10 @@ impl Game {
             Node::Binary { left, right, operator, type_unsafe } => {
                 // the + in += can happen here, and += ignores errors in the + portion
                 let left = self.eval(left, context)?;
+                if !*type_unsafe {
+                    let right = self.eval(right, context)?;
+                    return operator.call(left, right)
+                }
                 match operator.call(left.clone(), self.eval(right, context)?) {
                     res @ Ok(_) => res,
                     Err(_) if *type_unsafe => Ok(left),

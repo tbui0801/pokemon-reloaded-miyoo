@@ -5,10 +5,11 @@ use crate::{
     types::ID,
     util,
 };
+use crate::types::FastMap;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     f64,
     rc::Rc,
 };
@@ -80,8 +81,8 @@ pub struct Instance {
     pub bbox_bottom: Cell<i32>,
     pub bbox_is_stale: Cell<bool>,
 
-    pub fields: RefCell<HashMap<usize, Field>>,
-    pub alarms: RefCell<HashMap<u32, i32>>,
+    pub fields: RefCell<FastMap<usize, Field>>,
+    pub alarms: RefCell<FastMap<u32, i32>>,
 
     pub parents: Rc<RefCell<HashSet<i32>>>,
 }
@@ -90,13 +91,13 @@ pub struct Instance {
 pub enum Field {
     Single(Value),
     /// Shared between copies until one of them is written to, so copying a state is cheap.
-    Array(Rc<HashMap<u32, Value>>),
+    Array(Rc<FastMap<u32, Value>>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DummyFieldHolder {
-    pub fields: HashMap<usize, Field>,
-    pub vars: HashMap<InstanceVariable, Field>,
+    pub fields: FastMap<usize, Field>,
+    pub vars: FastMap<InstanceVariable, Field>,
 }
 
 impl Instance {
@@ -192,8 +193,8 @@ impl Instance {
             bbox_right: Cell::new(BBOX_DEFAULT),
             bbox_bottom: Cell::new(BBOX_DEFAULT),
             bbox_is_stale: Cell::new(true),
-            fields: RefCell::new(HashMap::new()),
-            alarms: RefCell::new(HashMap::new()),
+            fields: RefCell::new(FastMap::default()),
+            alarms: RefCell::new(FastMap::default()),
         }
     }
 
@@ -374,7 +375,7 @@ impl Field {
         match index {
             0 => Self::Single(value),
             i => {
-                let mut array = HashMap::new();
+                let mut array = FastMap::default();
                 array.insert(i, value);
                 Self::Array(Rc::new(array))
             },
@@ -405,7 +406,7 @@ impl Field {
                     *v = value;
                 },
                 i => {
-                    let mut array = HashMap::with_capacity(2);
+                    let mut array = FastMap::with_capacity_and_hasher(2, Default::default());
                     array.insert(0, v.clone());
                     array.insert(i, value);
                     *self = Self::Array(Rc::new(array));
@@ -420,6 +421,6 @@ impl Field {
 
 impl DummyFieldHolder {
     pub fn new() -> Self {
-        Self { fields: HashMap::new(), vars: HashMap::new() }
+        Self { fields: FastMap::default(), vars: FastMap::default() }
     }
 }

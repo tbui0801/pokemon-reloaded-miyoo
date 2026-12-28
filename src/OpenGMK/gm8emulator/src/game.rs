@@ -175,7 +175,7 @@ pub struct Game {
 
     pub constants: Vec<gml::Value>,
     pub globals: DummyFieldHolder,
-    pub globalvars: HashSet<usize>,
+    pub globalvars: crate::types::FastSet<usize>,
     pub game_start: bool,
 
     pub stacks: HandleList<ds::Stack>,
@@ -248,6 +248,9 @@ pub struct Game {
     pub resume: crate::resume::Resume,
     #[cfg(all(target_os = "linux", target_arch = "arm"))]
     pub fast_frame: u32,
+    /// A room and the area its tiles cover. See `keep_view_on_room`.
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    pub room_bounds: Option<(i32, Option<[i32; 4]>)>,
     pub uninit_fields_are_zero: bool,
     pub uninit_args_are_zero: bool,
     pub swap_creation_events: bool,
@@ -1254,8 +1257,12 @@ impl Game {
                         Some(text) => text.as_bytes(),
                         None => &b.source.0,
                     };
+                    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+                    let adapted = crate::miyoo::adapt_script(b.name.to_string().as_bytes(), source);
+                    #[cfg(not(all(target_os = "linux", target_arch = "arm")))]
+                    let adapted: Option<Vec<u8>> = None;
                     // Compiled on first use: see `asset::script`.
-                    Box::new(Script::new(b.name.into(), source))
+                    Box::new(Script::new(b.name.into(), adapted.as_deref().unwrap_or(source)))
                 })
             })
             .collect::<Vec<_>>();
@@ -1495,7 +1502,7 @@ impl Game {
             user_transitions: HashMap::new(),
             constants: Vec::with_capacity(constants.len()),
             globals: DummyFieldHolder::new(),
-            globalvars: HashSet::new(),
+            globalvars: Default::default(),
             game_start: true,
             stacks: HandleList::new(),
             queues: HandleList::new(),
@@ -1566,6 +1573,8 @@ impl Game {
             resume: Default::default(),
             #[cfg(all(target_os = "linux", target_arch = "arm"))]
             fast_frame: 0,
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            room_bounds: None,
             last_instance_id,
             last_tile_id,
             uninit_fields_are_zero: settings.zero_uninitialized_vars,

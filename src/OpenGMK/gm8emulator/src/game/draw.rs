@@ -124,6 +124,72 @@ fn online_now_ms() -> f64 {
 }
 
 impl Game {
+    /// Indoor rooms have empty space around them, and the camera scrolls into it when the player is
+    /// near a wall. Keeps the camera on the room, or the room in the middle if it is smaller than the view.
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    fn keep_view_on_room(&mut self) {
+        if !self.room.views_enabled || !self.room.views[0].visible {
+            return;
+        }
+        let bounds = match self.room_bounds {
+            Some((room, bounds)) if room == self.room.id => bounds,
+            _ => {
+                let bounds = self.find_room_bounds();
+                self.room_bounds = Some((self.room.id, bounds));
+                bounds
+            },
+        };
+        let Some([left, top, right, bottom]) = bounds else { return };
+        let target = self.room.views[0].follow_target;
+        let handle = if target < 100000 {
+            self.room.instance_list.iter_by_identity(target).next(&self.room.instance_list)
+        } else {
+            self.room.instance_list.get_by_instid(target)
+        };
+        // Never lose sight of what the camera is following.
+        if let Some(handle) = handle {
+            let inst = self.room.instance_list.get(handle);
+            let (x, y) = (inst.x.get().round().to_i32(), inst.y.get().round().to_i32());
+            if x < left || x > right || y < top || y > bottom {
+                return;
+            }
+        }
+        let keep = |at: i32, size: i32, start: i32, end: i32| {
+            let free = size - (end - start);
+            if free <= 0 {
+                at.max(start).min(end - size)
+            } else if free <= size / 2 {
+                start - free / 2
+            } else {
+                at
+            }
+        };
+        let view = &mut self.room.views[0];
+        view.source_x = keep(view.source_x, view.source_w, left, right);
+        view.source_y = keep(view.source_y, view.source_h, top, bottom);
+    }
+
+    /// Left, top, right and bottom of the room's tiles, unless there is a picture behind them.
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    fn find_room_bounds(&self) -> Option<[i32; 4]> {
+        if self.room.backgrounds.iter().any(|b| b.visible && b.background_id >= 0) {
+            return None;
+        }
+        let mut bounds: Option<[i32; 4]> = None;
+        let mut iter = self.room.tile_list.iter_by_drawing();
+        while let Some(handle) = iter.next(&self.room.tile_list) {
+            let tile = self.room.tile_list.get(handle);
+            let (x, y) = (tile.x.get().round().to_i32(), tile.y.get().round().to_i32());
+            let (right, bottom) = (x + tile.width.get(), y + tile.height.get());
+            bounds = Some(match bounds {
+                Some([l, t, r, b]) => [l.min(x), t.min(y), r.max(right), b.max(bottom)],
+                None => [x, y, right, bottom],
+            });
+        }
+        // Tiles may stick out of the room, which the camera does not leave.
+        bounds.map(|[l, t, r, b]| [l.max(0), t.max(0), r.min(self.room.width), b.min(self.room.height)])
+    }
+
     /// Draws all instances, tiles and backgrounds to the screen, taking all active views into account.
     /// Note that this function runs GML code associated with object draw events, so its usage must match GameMaker 8.
     pub fn draw(&mut self) -> gml::Result<()> {
@@ -200,6 +266,9 @@ impl Game {
                 }
             }
         }
+
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        self.keep_view_on_room();
 
         // The camera is shown between where it was on the previous step and where it is now. The
         // room keeps its real view; only the drawing below sees the interpolated one.

@@ -27,6 +27,9 @@ pub struct Compiler {
 
     /// Lookup table of unique field names
     fields: Vec<Box<[u8]>>,
+
+    /// Where each name is in `fields`.
+    field_ids: HashMap<Box<[u8]>, usize>,
 }
 
 impl Compiler {
@@ -37,7 +40,10 @@ impl Compiler {
 
     /// Registers more field names, in this order.
     pub fn add_fields(&mut self, fields: Vec<Box<[u8]>>) {
-        self.fields.extend(fields);
+        for name in fields {
+            self.field_ids.entry(name.clone()).or_insert(self.fields.len());
+            self.fields.push(name);
+        }
     }
 
     /// Create a compiler.
@@ -48,6 +54,7 @@ impl Compiler {
             script_names: HashMap::new(),
             extension_fn_names: HashMap::new(),
             fields: Vec::new(),
+            field_ids: HashMap::new(),
         }
     }
 
@@ -435,7 +442,7 @@ impl Compiler {
 
     /// Searches for the fieldname id.
     pub fn find_field_id(&self, name: &[u8]) -> Option<usize> {
-        self.fields.iter().position(|x| x.as_ref() == name)
+        self.field_ids.get(name).copied()
     }
 
     /// Gets the unique id of a fieldname, registering one if it doesn't already exist.
@@ -446,6 +453,7 @@ impl Compiler {
             // Note: this isn't thread-safe. Add a mutex lock if you want it to be thread-safe.
             let i = self.fields.len();
             self.fields.push(name.to_vec().into_boxed_slice());
+            self.field_ids.insert(name.to_vec().into_boxed_slice(), i);
             i
         }
     }

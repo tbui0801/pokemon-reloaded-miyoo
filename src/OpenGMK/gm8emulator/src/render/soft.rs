@@ -174,6 +174,11 @@ impl Shade {
         self.r == 256 && self.g == 256 && self.b == 256 && self.a == 256 && self.fog_amount == 0
     }
 
+    /// The colours stay as they are.
+    fn only_alpha(&self) -> bool {
+        self.r == 256 && self.g == 256 && self.b == 256 && self.fog_amount == 0
+    }
+
     #[inline(always)]
     fn apply(&self, p: u32) -> u32 {
         let a = ((p >> 24) * self.a) >> 8;
@@ -221,6 +226,18 @@ fn blend_normal(d: &mut u32, s: u32) {
     }
 }
 
+/// The same as [`blend_normal`]: opaque and invisible pixels come out right without a test.
+#[inline(always)]
+fn blend_always(d: &mut u32, s: u32) {
+    let a = s >> 24;
+    let a = a + (a >> 7);
+    let i = 256 - a;
+    let rb = (((s & 0xFF00FF) * a + (*d & 0xFF00FF) * i) >> 8) & 0xFF00FF;
+    let g = (((s & 0xFF00) * a + (*d & 0xFF00) * i) >> 8) & 0xFF00;
+    let alpha = ((s >> 24) * a + (*d >> 24) * i) >> 8;
+    *d = (alpha << 24) | rb | g;
+}
+
 #[inline(always)]
 fn blend_add(d: &mut u32, s: u32) {
     let a = s >> 24;
@@ -251,6 +268,37 @@ fn put(d: &mut u32, s: u32, blend: Blend) {
     }
 }
 
+/// Draws a row of a picture that is shown at its own size: one texel for each pixel, in order.
+#[inline(always)]
+fn span<T: Copy>(dst: &mut [u32], src: &[T], blend: Blend, colour: impl Fn(T) -> u32) {
+    match blend {
+        Blend::Copy => dst.iter_mut().zip(src).for_each(|(d, s)| *d = colour(*s)),
+        Blend::Normal => {
+            let (mut to, mut from) = (dst.chunks_exact_mut(8), src.chunks_exact(8));
+            for (d, t) in (&mut to).zip(&mut from) {
+                let s: [u32; 8] = std::array::from_fn(|i| colour(t[i]));
+                blend_eight(d, s);
+            }
+            for (d, s) in to.into_remainder().iter_mut().zip(from.remainder()) {
+                blend_normal(d, colour(*s));
+            }
+        },
+        _ => dst.iter_mut().zip(src).for_each(|(d, s)| put(d, colour(*s), blend)),
+    }
+}
+
+#[inline(always)]
+fn blend_eight(d: &mut [u32], s: [u32; 8]) {
+    let (any, all) = s.iter().fold((0, !0), |(any, all), s| (any | s, all & s));
+    if all >> 24 == 255 {
+        d.copy_from_slice(&s);
+    } else if any >> 24 != 0 {
+        for (d, s) in d.iter_mut().zip(s) {
+            blend_always(d, s);
+        }
+    }
+}
+
 /// Draws one row. `u` walks the texture row in 16.16 fixed point.
 #[inline(always)]
 fn row(dst: &mut [u32], mut u: i32, du: i32, blend: Blend, texel: impl Fn(usize) -> u32) {
@@ -262,9 +310,40 @@ fn row(dst: &mut [u32], mut u: i32, du: i32, blend: Blend, texel: impl Fn(usize)
             }
         };
     }
+    // A single texel over the whole row, as in the tints that cover the screen.
+    let last = i64::from(u) + i64::from(du) * (dst.len() as i64 - 1).max(0);
+    if matches!(blend, Blend::Normal) && last >> 16 == i64::from(u >> 16) {
+        let s = texel((u >> 16) as usize);
+        let a = s >> 24;
+        let a = a + (a >> 7);
+        let i = 256 - a;
+        let (rb, g, alpha) = ((s & 0xFF00FF) * a, (s & 0xFF00) * a, (s >> 24) * a);
+        for d in dst {
+            let alpha = (alpha + (*d >> 24) * i) >> 8;
+            *d = (alpha << 24)
+                | (((rb + (*d & 0xFF00FF) * i) >> 8) & 0xFF00FF)
+                | (((g + (*d & 0xFF00) * i) >> 8) & 0xFF00);
+        }
+        return
+    }
     match blend {
         Blend::Copy => go!(|d: &mut u32, s| *d = s),
-        Blend::Normal => go!(blend_normal),
+        // Eight at a time, without a test per pixel, so that the compiler can use NEON.
+        Blend::Normal => {
+            let mut groups = dst.chunks_exact_mut(8);
+            for d in &mut groups {
+                let mut s = [0u32; 8];
+                for s in &mut s {
+                    *s = texel((u >> 16) as usize);
+                    u = u.wrapping_add(du);
+                }
+                blend_eight(d, s);
+            }
+            for d in groups.into_remainder() {
+                blend_normal(d, texel((u >> 16) as usize));
+                u = u.wrapping_add(du);
+            }
+        },
         Blend::Add => go!(blend_add),
         Blend::General(a, b) => go!(|d: &mut u32, s| blend_general(d, s, a, b)),
     }
@@ -582,7 +661,26 @@ impl RendererImpl {
             tv = tv.wrapping_add(v.step);
             let base = y as usize * stride;
             let dst = &mut self.target.px[base + h.start as usize..base + h.end as usize];
+            let own_size = (h.step == 1 << 16).then(|| {
+                let first = line + (h.tex >> 16) as usize;
+                first..first + dst.len()
+            });
             match (&image.px, palette) {
+                (Pixels::Palette(_, idx), Some(pal)) if own_size.is_some() => {
+                    span(dst, &idx[own_size.unwrap()], blend, |i| pal[i as usize]);
+                },
+                (Pixels::Argb(px), _) if own_size.is_some() => {
+                    let line = &px[own_size.unwrap()];
+                    if shade.is_identity() {
+                        span(dst, line, blend, |p| p);
+                    } else if shade.only_alpha() {
+                        // Simple enough for NEON. The layers of light that cover the screen use this.
+                        let a = shade.a;
+                        span(dst, line, blend, |p| (p & 0xFF_FFFF) | ((p >> 24) * a >> 8) << 24);
+                    } else {
+                        span(dst, line, blend, |p| shade.apply(p));
+                    }
+                },
                 (Pixels::Palette(_, idx), Some(pal)) => {
                     let line = &idx[line..line + iw];
                     row(dst, h.tex, h.step, blend, |i| pal[line[i] as usize]);
@@ -1642,6 +1740,51 @@ impl RendererImpl {
             let done = std::mem::replace(&mut self.target, screen);
             if matches!(self.rects.get(i), Some(Some(_))) {
                 self.slots[i] = Slot::Owned(Rc::new(Image { w: done.w, h: done.h, px: Pixels::Argb(done.px) }));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The quick ways of drawing a row give the same pixels as blending one by one.
+    #[test]
+    fn rows_match_single_pixels() {
+        let mut seed = 1u32;
+        let mut random = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed ^ (seed >> 13)
+        };
+        for round in 0..4000 {
+            let n = (random() % 40) as usize + 1;
+            let mut pick = || match random() % 4 {
+                0 => random() & 0xFF_FFFF,
+                1 => random() | 0xFF00_0000,
+                _ => random(),
+            };
+            let src: Vec<u32> = (0..n).map(|_| if round % 3 == 0 { pick() | 0xFF00_0000 } else { pick() }).collect();
+            let old: Vec<u32> = (0..n).map(|_| pick()).collect();
+            for blend in [Blend::Copy, Blend::Normal, Blend::Add] {
+                let expect = |at: &dyn Fn(usize) -> usize| -> Vec<u32> {
+                    let mut out = old.clone();
+                    out.iter_mut().enumerate().for_each(|(i, d)| put(d, src[at(i)], blend));
+                    out
+                };
+                let mut out = old.clone();
+                span(&mut out, &src, blend, |p| p);
+                assert_eq!(out, expect(&|i| i));
+                let shade = Shade { r: 256, g: 256, b: 256, a: round % 257, fog: 0, fog_amount: 0 };
+                let (mut quick, mut slow) = (old.clone(), old.clone());
+                span(&mut quick, &src, blend, |p| (p & 0xFF_FFFF) | ((p >> 24) * shade.a >> 8) << 24);
+                slow.iter_mut().zip(&src).for_each(|(d, s)| put(d, shade.apply(*s), blend));
+                assert_eq!(quick, slow);
+                for step in [1 << 16, 1 << 15, 100, 0] {
+                    let mut out = old.clone();
+                    row(&mut out, 0, step, blend, |i| src[i]);
+                    assert_eq!(out, expect(&|i| i * step as usize >> 16));
+                }
             }
         }
     }

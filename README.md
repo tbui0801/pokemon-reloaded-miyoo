@@ -55,6 +55,19 @@ The game appears in Apps and in Ports. If it is missing from Ports, delete `Roms
 | X | Skip the villains' meeting in the intro |
 | Y | Run from battle |
 
+| Hold SELECT and press | Action |
+|---|---|
+| X | Search in the bag and Pokédex, or Poké Flute in battle |
+| L1, R1 | In battle: show your attacks or team, with their buttons |
+| START, L2 | Pokédex, Pokémon of the area |
+| R2 | Trainer card, or chance to catch in battle |
+| Y, A | Missions, say something |
+| Down, right | Phone, xPod Star |
+| Up, left | Dive, mega evolution on the map |
+| B | Help: a page with all the buttons |
+
+SELECT on its own opens the team when you let go of it.
+
 **Tap MENU to open Game Switcher.** The game keeps your place and goes on from there the next time it starts. If you leave during a conversation or cutscene, it goes on from just before that began. This works when the game was started from Ports or Game Switcher, not from Apps. Your place is also kept when the device goes to sleep or turns off.
 
 Keeping your place is not a save, and an update of the game can make it unusable, so still save in the game.
@@ -62,6 +75,8 @@ Keeping your place is not a save, and an update of the game can make it unusable
 **Hold MENU alone for 1.5 seconds to quit without saving or keeping your place.**
 
 Fast forward gains less in battles, where the game's own scripts take most of the time. Full screen stretches the 16:9 picture to the 4:3 screen; without it there are black bars above and below.
+
+Prompts in the game name the device's buttons instead of keyboard keys, and the camera stays on the room instead of showing the empty space around small ones.
 
 When the game asks for text, a keyboard opens: A types, B deletes, X is space, Y is shift and START accepts.
 

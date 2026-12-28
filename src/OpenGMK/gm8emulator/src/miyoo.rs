@@ -3,7 +3,7 @@
 //! One thread owns SDL. It scales and flips finished frames, which keeps that work off the core the
 //! game runs on, and turns button events into the keys the game expects.
 
-use crate::render::Scaling;
+use crate::{input, render::Scaling};
 use font8x8::UnicodeFonts;
 use ramen::{
     input::Key,
@@ -185,9 +185,388 @@ fn game_key(pad: Pad, menu: bool) -> Option<Key> {
     })
 }
 
+/// The key of each button while SELECT is held: what the game's prompts ask for and no other button gives.
+fn select_key(pad: Pad) -> Option<Key> {
+    Some(match pad {
+        Pad::Up => Key::Alpha7,    // dive
+        Pad::Right => Key::Alpha9, // xPod
+        Pad::Down => Key::F8,      // phone
+        Pad::Left => Key::K,       // mega evolution on the map
+        Pad::A => Key::T,          // talk
+        Pad::B => Key::F1,         // help
+        Pad::X => Key::F,          // search; the flute in battle
+        Pad::Y => Key::Q,          // missions
+        Pad::L1 => Key::LeftShift, // the attacks and their buttons, in battle
+        Pad::R1 => Key::Backslash, // the team and its buttons, in battle
+        Pad::L2 => Key::L,         // Pokémon of the area
+        Pad::R2 => Key::P,         // trainer; the chance to catch in battle
+        Pad::Start => Key::F12,    // Pokédex
+        Pad::Select | Pad::Menu => return None,
+    })
+}
+
+/// What to call each button in the game's own prompts, by the code of the key it presses.
+fn key_labels() -> impl Iterator<Item = (u8, String)> {
+    const PADS: [(Pad, &str); 14] = [
+        (Pad::A, "A"),
+        (Pad::B, "B"),
+        (Pad::X, "X"),
+        (Pad::Y, "Y"),
+        (Pad::L1, "L1"),
+        (Pad::R1, "R1"),
+        (Pad::L2, "L2"),
+        (Pad::R2, "R2"),
+        (Pad::Start, "START"),
+        (Pad::Select, "SELECT"),
+        (Pad::Up, "UP"),
+        (Pad::Down, "DOWN"),
+        (Pad::Left, "LEFT"),
+        (Pad::Right, "RIGHT"),
+    ];
+    let named = |prefix: &'static str, key_of: fn(Pad) -> Option<Key>| {
+        PADS.into_iter().filter_map(move |(pad, name)| {
+            let key = match key_of(pad)? {
+                Key::LeftShift => 16, // the game asks for either shift
+                key => input::Button::try_from(key).ok()? as u8,
+            };
+            Some((key, format!("{prefix}{name}")))
+        })
+    };
+    named("", |pad| game_key(pad, false))
+        .chain(named("MENU+", |pad| game_key(pad, true)))
+        .chain(named("SELECT+", select_key))
+}
+
+/// Lines of the English texts that name a key of the keyboard, or were never translated:
+/// the script that reads the text, its line, and what to show.
+const TEXTS: [(&str, &[(u32, &str)]); 5] = [
+    ("TextMenu", &[
+        (59, "There are 9 save files already.@You must delete one to start a New Game."),
+        (374, "Press $par1$ to access the map. Hold X and use the D-pad to look at the different places."),
+        (574, "Press START to activate the Xpod Star."),
+        (689, "Choose a way of sorting the Pok\u{e9}mon:"),
+        (755, "D-PAD - MOVE"),
+        (1459, "Press START#to start"),
+        (1702, "Press a button to assign to '$par1$'.#Current button: $par2$#(MENU+B to cancel)"),
+        (1815, "<No button>"),
+        (1816, "Delete Button"),
+        (1817, "This button can not be unassigned!"),
+        (1818, "Are you sure you want to delete this button?#An incorrect configuration could cause the game to malfunction."),
+        (1819, "You can not leave this menu!#There are actions that have not been assigned to any button."),
+        (2640, "Are you sure you want to delete this button?#An incorrect configuration could cause the game to malfunction."),
+    ]),
+    ("TextDialog", &[
+        (5, "Assigned Slot $par1$#Press A to continue."),
+        (16, "Use the D-pad to choose#your character and press START."),
+        (17, "Choose your rival and press START.#Use B to cancel."),
+        (1515, BATTLE_ADVICE),
+        (1516, BATTLE_ADVICE),
+        (1811, "Thank you for the help!@If you didn't appear, Rosama would scold me.@How about the Bike?@Remember, press Y to use the Bike."),
+        (2573, "Any time you can press $par1$ to say anything that you want.@To say your personal phrase, choose Utilities and then Motto in the main menu."),
+        (3651, "This Badge allows you to use Fly outside of battle.@You can go back to places you have visited previously by pressing MENU+RIGHT.@In addition, have this."),
+        (4486, "Press A to display the Map."),
+        (6156, "While holding down $par1$, use the D-pad to move the piece of rock."),
+        (7327, "D-pad, A - Move Piece#X - Rotate Piece"),
+        (7415, "#Press any button"),
+        (7416, "There's been no luck#Press any button"),
+    ]),
+    ("TextCartel", &[
+        (12, "Press MENU+START to Save."),
+        (13, "Press START to show#the Main Menu."),
+        (14, "Tap MENU to leave#and keep your place."),
+        (137, "Press A to read\u{85}"),
+        (165, "Press A to browse the diary."),
+        (234, "Press A to read\u{85}#Looks like an important message."),
+    ]),
+    ("TextBattle", &[(162, "To assign an item to $par1$, select it in your Bag and press $par2$.")]),
+    ("DescHability", &[
+        (110, "Doubles the power of not very effective moves."),
+        (303, "Clears any active weather and terrain."),
+    ]),
+];
+
+const BATTLE_ADVICE: &str = "Hello, young trainer!@So you are just starting your adventure\u{85}@\
+    Let me give some advice to you about Pok\u{e9}mon battles!@\
+    $t16$ will allow you to see your Pok\u{e9}mon.@\
+    Use the D-pad to move your Pok\u{e9}mon, and $t5$, $t6$, $t7$ and $t8$ to use the attacks.@\
+    If you want to change your Pok\u{e9}mon, you can press $t9$ or choose directly which one you want to use \
+    pressing $t10$, $t11$, $t12$, $t13$, $t14$ or $t15$.@\
+    You can escape from a wild Pok\u{e9}mon by pressing $t17$ or try to catch it with $t21$.@\
+    If you want to use any object, press $t18$ to look into your bag. There you will be able to assign objects to $t19$.@\
+    Also you can change all these buttons: choose Utilities and then Commands in the main menu.@\
+    It is hard at the beginning, but once you learn it, it becomes pretty fun.";
+
+/// How the other English texts speak of keys, put right just before a script returns the text.
+const WORDING: [(&str, &str); 3] =
+    [("the $par1$ key", "$par1$"), ("$par1$ key", "$par1$"), ("$t1$, $t2$, $t3$ and $t4$ keys", "the D-pad")];
+
+/// Drawn at the end of the Pokédex list, whose picture has the keys Z, C, B and X painted on it.
+const POKEDEX_KEYS: &str = "
+draw_set_color(2105592);
+draw_rectangle(5, 118, 20, 126, false); draw_rectangle(5, 134, 20, 142, false);
+draw_rectangle(5, 150, 20, 158, false); draw_rectangle(5, 166, 20, 174, false);
+draw_set_font(19); draw_set_halign(fa_center); draw_set_color(c_black);
+draw_text(14, 120, \"A\"); draw_text(14, 136, \"X\"); draw_text(14, 152, \"R1\"); draw_text(14, 168, \"B\");
+draw_set_halign(fa_left); draw_set_color(c_white);
+";
+
+/// The puzzle of the ruins is played with a mouse. Here the D-pad moves a cursor over the squares, A takes
+/// and leaves a piece and X turns it. The scripts of the mouse buttons do the work, reading the cursor.
+const PUZZLE_KEYS: &str = "
+if(FIN!=true){
+var piece;
+if(!variable_local_exists('CUR_X')){CUR_X=160;CUR_Y=80;}
+if(keyboard_check_pressed(vk_left) && CUR_X>96)CUR_X-=32;
+if(keyboard_check_pressed(vk_right) && CUR_X<256)CUR_X+=32;
+if(keyboard_check_pressed(vk_up) && CUR_Y>16)CUR_Y-=32;
+if(keyboard_check_pressed(vk_down) && CUR_Y<176)CUR_Y+=32;
+piece=SEL; if(piece=(-1))piece=instance_position(CUR_X,CUR_Y,(445));
+if(keyboard_check_pressed(ord('Z'))){if(SEL!=(-1))ex(5399); else if(piece!=noone){with(piece)ex(6768);}}
+if(keyboard_check_pressed(ord('C')) && piece!=noone){with(piece)ex(6769);}
+}
+";
+const PUZZLE_CURSOR: &str = "
+if(FIN!=true && variable_local_exists('CUR_X')){
+draw_rectangle_color(CUR_X-16,CUR_Y-16,CUR_X+15,CUR_Y+15,c_red,c_red,c_red,c_red,1);
+draw_rectangle_color(CUR_X-15,CUR_Y-15,CUR_X+14,CUR_Y+14,c_white,c_white,c_white,c_white,1);
+}
+";
+
+/// The buttons of the slot machine and of the poker table are pictures of Spanish words.
+const SLOT_BUTTONS: &str = "
+if(global.language='en'){
+draw_set_font((11)); draw_set_halign(fa_center);
+with((696)){visible=false; if((691).PLAY)draw_set_color(c_gray); else draw_set_color(c_white); draw_text(529,y-2,'B - EXIT');}
+with((697)){visible=false; if((691).PLAY)draw_set_color(c_gray); else draw_set_color(c_white); draw_text_transformed(529,y-2,'SELECT - PLAY',0.7,1,0);}
+draw_set_halign(fa_left); draw_set_color(c_white);}
+";
+const POKER_BUTTONS: &str = "
+if(global.language='en'){
+var i, frame, label;
+draw_set_halign(fa_center);
+for(i=0;i<3;i+=1){
+if(i=0)frame=b1; if(i=1)frame=b2; if(i=2)frame=b3;
+label='B - EXIT';
+if(frame=1 || frame=4)label='A - PLAY';
+if(frame=2 || frame=5)label='A - BET';
+if(frame=3 || frame=6)label='B - FOLD';
+draw_set_color(c_black); draw_rectangle(483,210+28*i,576,224+28*i,false);
+if(frame>=1 && frame<=3)draw_set_color(c_gray); else draw_set_color(c_white);
+draw_text(529,208+28*i,label);}
+draw_set_halign(fa_left); draw_set_color(c_white);}
+";
+/// So is the bottom line of the records, in a frame that the room shows over everything: it is drawn here instead.
+const RECORDS_LINE: &str = "
+if(global.language='en'){
+for(i=0;i<8;i+=1){if(background_index[i]=(128))background_visible[i]=false;}
+draw_background((128),0,0);
+draw_set_color(make_color_rgb(49,41,66)); draw_rectangle(10,162,310,178,false);
+draw_set_font((19)); draw_set_color(c_white);
+draw_set_halign(fa_left); draw_text(20,167,'HALL OF RECORDS');
+draw_set_halign(fa_right); draw_text(300,167,'D-PAD - MOVE    B - EXIT');
+draw_set_halign(fa_left);}
+";
+
+/// The page of controls, in place of the game's list of keys. `#` marks a title.
+const CONTROLS: &str = "\
+#Buttons
+SELECT + a button: hold SELECT and press the button. The same goes for MENU.
+You can change what each action uses in Utilities, Commands. This page shows the original buttons.
+#Everywhere
+A: accept
+B: cancel
+START: main menu
+MENU + START: save the game
+SELECT + B: help
+MENU + R2: fast forward on or off
+MENU + L2: full screen on or off
+MENU: tap it to keep your place and open Game Switcher
+MENU: hold it to quit without saving or keeping your place
+#On the map
+D-pad: move
+A: talk, look, take
+B: run
+X: fish
+Y: bicycle
+R1: take out your Pokémon
+L2: map
+R2: bag
+SELECT: Pokémon
+SELECT + A: say something
+SELECT + Y: missions
+SELECT + START: Pokédex
+SELECT + L2: Pokémon of the area
+SELECT + R2: trainer
+SELECT + DOWN: phone
+SELECT + RIGHT: xPod Star
+SELECT + LEFT: mega evolution
+MENU + SELECT: abilities
+#Field moves
+MENU + UP: Cut
+MENU + RIGHT: Fly
+MENU + DOWN: Surf
+MENU + LEFT: Strength
+MENU + L1: Flash
+MENU + R1: Rock Smash
+SELECT + UP: Dive
+#Battle
+D-pad: move your Pokémon
+A, B, X, Y: attacks 1, 2, 3 and 4
+L1: change to the next Pokémon
+MENU + UP, RIGHT, DOWN, LEFT, L1, R1: change to Pokémon 1, 2, 3, 4, 5, 6
+MENU + X: cancel the change
+R1: throw a Poké Ball
+R2: bag
+MENU + A: use the assigned item
+L2: mega evolution
+SELECT + X: Poké Flute
+MENU + Y: escape
+SELECT + L1: show the attacks and their buttons
+SELECT + R1: show the team and its buttons
+SELECT + R2: chance to catch
+#Pokémon menu
+D-pad: choose, change page
+X: change the order
+Y: see its information
+L1: send to battle, or put first
+R1: take out of its Poké Ball
+R2: heal with an item
+MENU + A: give or take its item
+SELECT + START: see it in the Pokédex
+#Pokémon boxes
+X + D-pad: move the cursor
+Y: see its information
+R2: take its item
+L1: release
+#Bag
+D-pad: choose, change pocket
+X: change the order
+SELECT: use
+MENU + A: assign the item
+R1: assign the Poké Ball
+Y: assign the berry
+MENU + X: give
+L1: throw away
+SELECT + X: search
+#Map and Fly
+A: fly there
+X + D-pad: move the cursor
+Y: change the style of the map
+MENU + RIGHT: Fly
+#Pokédex
+A: see the Pokémon, next page
+X: change the order
+R1: filter
+SELECT + X: search
+L2: where it lives
+Y: other forms
+L1: shiny
+MENU + A: its cry
+#xPod Star
+START: turn on
+A: play
+D-pad: change song or folder
+X: repeat
+Y: shuffle
+R1: go to a song
+#Ruins puzzle
+D-pad: move the cursor
+A: take or leave a piece
+X: turn a piece
+SELECT: start again
+SELECT + B: show or hide the help
+#Casino
+SELECT: play the slot machine
+A, B, X: stop the reels
+A: play or bet at poker
+B: fold or leave";
+
+/// A help page of the game, talking about the buttons of the device.
+pub fn adapt_help(path: &str, text: String) -> String {
+    let path = path.replace('\\', "/");
+    if path.ends_with("/en/GameKeys.rtf") {
+        let mut page = String::from("{\\rtf1{\\colortbl;\\red0\\green90\\blue200;}");
+        for line in CONTROLS.lines() {
+            match line.strip_prefix('#') {
+                Some(title) => page += &format!("\\par\\cf1 {title}\\cf0\\par "),
+                None => page += &format!("{line}\\par "),
+            }
+        }
+        // Room to scroll the last lines clear of the OK button.
+        return page + "\\par \\par \\par }"
+    }
+    text.replace("by pressing 0, although you can also access to this menu", "with Utilities in the main menu, and also")
+        .replace("(F1 }", "(SELECT+B }")
+}
+
+/// Code to put before a script of the game, so its prompts talk about the buttons of the device.
+fn script_prelude(name: &[u8]) -> Option<Vec<u8>> {
+    let mut code = String::new();
+    if name == b"NameTecla" {
+        for (key, label) in key_labels() {
+            code += &format!("if(argument0={key})return(\"{label}\");");
+        }
+        // A key that no button gives has no name here.
+        code += "if(argument0!=(-1))return(\"-\");";
+    } else {
+        let (_, lines) = TEXTS.iter().find(|(script, _)| script.as_bytes() == name)?;
+        code += "if(global.language=\"en\"){";
+        for (line, text) in *lines {
+            code += &format!("if(argument0={line})return(\"{text}\");");
+        }
+        code += "}";
+    }
+    // The game's text is in the Windows encoding, which agrees with these characters.
+    Some(code.chars().map(|c| c as u8).collect())
+}
+
+/// A script of the game with what this device changes in it.
+pub fn adapt_script(name: &[u8], source: &[u8]) -> Option<Vec<u8>> {
+    let after = |code: &str| Some([source, code.as_bytes()].concat());
+    let before = |code: &str| Some([code.as_bytes(), source].concat());
+    match name {
+        b"DrawMainPokedex" => return after(POKEDEX_KEYS),
+        b"DrawControlTragaperras" => return after(SLOT_BUTTONS),
+        b"DrawCardsControl" => return after(POKER_BUTTONS),
+        b"DrawControlLogros" => return after(RECORDS_LINE),
+        b"ControlPuzleKeyActions" => return before(PUZZLE_KEYS),
+        b"DrawControlPuzle" => return before(PUZZLE_CURSOR),
+        b"ControlPuzleLeftButton" | b"DrawPiezaPuzle" => {
+            return Some(replace(&replace(source, "mouse_x", "(443).CUR_X"), "mouse_y", "(443).CUR_Y"))
+        },
+        _ => (),
+    }
+    let mut code = script_prelude(name).unwrap_or_default();
+    if matches!(name, b"TextMenu" | b"TextDialog") {
+        let wording: String =
+            WORDING.iter().map(|(from, to)| format!("txt=string_replace_all(txt,\"{from}\",\"{to}\");")).collect();
+        let end = format!("if(global.language=\"en\"){{{wording}}} return(txt);");
+        code.extend(replace(source, "return(txt);", &end));
+    } else if code.is_empty() {
+        return None
+    } else {
+        code.extend(source);
+    }
+    Some(code)
+}
+
+fn replace(source: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(at) = rest.windows(from.len()).position(|w| w == from.as_bytes()) {
+        out.extend(&rest[..at]);
+        out.extend(to.as_bytes());
+        rest = &rest[at + from.len()..];
+    }
+    out.extend(rest);
+    out
+}
+
 const MENU_HOLD: Duration = Duration::from_millis(1500);
 /// MENU released sooner than this, and not used as a modifier, stores the state and leaves.
 const MENU_TAP: Duration = Duration::from_millis(500);
+/// How long a tap of SELECT holds its key, so that a slow frame does not miss it.
+const SELECT_TAP: Duration = Duration::from_millis(120);
 /// Speed with fast forward on.
 const FAST: u32 = 3;
 
@@ -273,6 +652,10 @@ struct Buttons {
     /// The key each held button pressed, to release that same key whatever has changed since.
     held: Vec<(Pad, Key)>,
     menu_since: Option<Instant>,
+    /// SELECT is held, and whether another button was pressed with it.
+    select: Option<bool>,
+    /// When to let go of the key that a tap of SELECT pressed.
+    select_tap: Option<Instant>,
     leaving: bool,
     osk: Keyboard,
 }
@@ -288,6 +671,12 @@ impl Buttons {
                 self.osk.dirty = true;
                 request(Leave::Switcher);
             }
+            return
+        }
+        if !down && pad == Pad::Select && self.select.take() == Some(false) {
+            // Not used with another button, so it was a press of its own.
+            events::push_input(InputEvent::KeyDown { key: Key::Space, text: None });
+            self.select_tap = Some(Instant::now() + SELECT_TAP);
             return
         }
         if !down {
@@ -317,7 +706,20 @@ impl Buttons {
         *LAST_PRESS.lock().unwrap() = Some(Instant::now());
         if !menu && self.osk.open {
             self.osk.press(pad);
-        } else if let Some(key) = game_key(pad, menu) {
+            return
+        }
+        if !menu && pad == Pad::Select {
+            self.select = Some(false);
+            return
+        }
+        let key = match &mut self.select {
+            Some(used) if !menu => {
+                *used = true;
+                select_key(pad)
+            },
+            _ => game_key(pad, menu),
+        };
+        if let Some(key) = key {
             events::push_input(InputEvent::KeyDown { key, text: None });
             self.held.push((pad, key));
         }
@@ -335,11 +737,16 @@ impl Buttons {
             crate::resume::forget();
             std::process::exit(0);
         }
+        if self.select_tap.is_some_and(|t| Instant::now() >= t) {
+            self.select_tap = None;
+            events::push_input(InputEvent::KeyUp { key: Key::Space });
+        }
         let open = crate::touch_controls::text_entry_open();
         if open != self.osk.open {
             for (_, key) in self.held.drain(..) {
                 events::push_input(InputEvent::KeyUp { key });
             }
+            self.select = None;
             self.osk = Keyboard { open, dirty: true, ..Default::default() };
         }
     }

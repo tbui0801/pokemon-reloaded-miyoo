@@ -772,6 +772,7 @@ impl TryFrom<ramen::input::Key> for Button {
             ramen::input::Key::Period => Ok(Self::OemPeriod),
             ramen::input::Key::Plus => Ok(Self::OemPlus),
             ramen::input::Key::Oem102 => Ok(Self::Oem102),
+            ramen::input::Key::Backslash => Ok(Self::Oem5),
             ramen::input::Key::OemClear => Ok(Self::OemClear),
             ramen::input::Key::KeypadAdd => Ok(Self::KeypadAdd),
             ramen::input::Key::KeypadSubtract => Ok(Self::KeypadSubtract),

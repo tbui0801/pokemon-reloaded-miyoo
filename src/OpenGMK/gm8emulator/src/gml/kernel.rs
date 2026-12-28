@@ -213,7 +213,14 @@ impl Game {
 
     pub fn display_mouse_set(&mut self, args: &[Value]) -> gml::Result<Value> {
         let (x, y) = expect_args!(args, [int, int])?;
-        let (gx, gy) = self.window_to_game(x as i32, y as i32);
+        let (x, y) = (x as i32, y as i32);
+        // The buttons move this pointer, and nothing else stops it at the edges of the screen.
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        let (x, y) = {
+            let (w, h) = self.window_inner_size;
+            (x.clamp(0, (w as i32 - 1).max(0)), y.clamp(0, (h as i32 - 1).max(0)))
+        };
+        let (gx, gy) = self.window_to_game(x, y);
         self.input.mouse_move_to((gx, gy));
         Ok(Default::default())
     }
@@ -7032,6 +7039,8 @@ impl Game {
         match std::fs::read_to_string(path.as_ref()) {
             Ok(text) => {
                 eprintln!("[info] cargado '{}' ({} caracteres)", fname, text.len());
+                #[cfg(all(target_os = "linux", target_arch = "arm"))]
+                let text = crate::miyoo::adapt_help(&path, text);
                 // Kept raw: `show_info` parses the RTF (colours included) when the window opens.
                 self.info_text = Some(text.into());
             },

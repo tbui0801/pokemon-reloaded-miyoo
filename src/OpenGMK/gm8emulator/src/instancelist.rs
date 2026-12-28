@@ -4,12 +4,13 @@ use crate::{
     tile::Tile,
     types::ID,
 };
+use crate::types::FastMap;
 use serde::{
     de::{SeqAccess, Visitor},
     ser::{SerializeSeq, SerializeStruct},
     Deserialize, Deserializer, Serialize, Serializer,
 };
-use std::{collections::HashMap, fmt};
+use std::fmt;
 
 /// Elements per Chunk (fixed size).
 const CHUNK_SIZE: usize = 256;
@@ -160,8 +161,8 @@ fn nb_coll_iter_advance<T: Copy>(coll: &[T], idx: &mut usize) -> Option<T> {
 pub struct InstanceList {
     chunks: ChunkList<Instance>,
     draw_order: Vec<usize>,
-    object_id_map: HashMap<ID, Vec<usize>>, // Object ID <-> Count
-    object_id_map_inherit: HashMap<ID, Vec<usize>>,
+    object_id_map: FastMap<ID, Vec<usize>>, // Object ID <-> Count
+    object_id_map_inherit: FastMap<ID, Vec<usize>>,
 }
 
 // generic purpose non-borrowing iterators
@@ -223,8 +224,8 @@ impl InstanceList {
         Self {
             chunks: ChunkList::new(),
             draw_order: Vec::new(),
-            object_id_map: HashMap::new(),
-            object_id_map_inherit: HashMap::new(),
+            object_id_map: FastMap::default(),
+            object_id_map_inherit: FastMap::default(),
         }
     }
 
@@ -548,7 +549,7 @@ fn defrag(list: &[usize]) -> Vec<usize> {
     list.iter().map(|i| sorted.partition_point(|x| x < i)).collect()
 }
 
-fn defrag_map(map: &HashMap<i32, Vec<usize>>, all_insts: &[usize]) -> HashMap<i32, Vec<usize>> {
+fn defrag_map(map: &FastMap<i32, Vec<usize>>, all_insts: &[usize]) -> FastMap<i32, Vec<usize>> {
     let mut sorted = all_insts.to_vec();
     sorted.sort_unstable();
     map.iter().map(|(id, list)| (*id, list.iter().map(|i| sorted.partition_point(|x| x < i)).collect())).collect()

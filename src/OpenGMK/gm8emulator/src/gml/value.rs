@@ -150,7 +150,7 @@ impl Value {
     /// Rounds the value to an i32. This is done very commonly by the GM8 runner.
     pub fn round(&self) -> i32 {
         match &self {
-            Self::Real(f) => f.round().to_i32(),
+            Self::Real(f) => whole(*f),
             Self::Str(_) => 0,
         }
     }
@@ -484,11 +484,18 @@ impl From<&[u8]> for Value {
     }
 }
 
+/// Rounds to a whole number. Nearly all of them are whole already, and rounding is slow on ARMv7.
+#[inline]
+fn whole(r: Real) -> i32 {
+    let i = r.into_inner() as i32;
+    if f64::from(i) == r.into_inner() { i } else { r.round().to_i32() }
+}
+
 impl From<Value> for i32 {
     // For lazy-converting a value into an i32.
     fn from(value: Value) -> Self {
         match value {
-            Value::Real(r) => r.round().to_i32(),
+            Value::Real(r) => whole(r),
             Value::Str(_) => 0,
         }
     }
