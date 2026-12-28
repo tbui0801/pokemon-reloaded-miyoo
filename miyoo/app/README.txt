@@ -23,6 +23,8 @@ MENU + X                skip scene (D)
 MENU + Y                run from battle (E)
 MENU + START            save (F5)
 MENU + SELECT           trainer card (P)
+MENU (tap)              save and open Game Switcher, if started from Ports
+                        (tap again: open it WITHOUT saving)
 MENU (hold 1.5 s)       quit WITHOUT saving
 
 ON-SCREEN KEYBOARD: A types, B deletes, X space, Y shift, START accepts.

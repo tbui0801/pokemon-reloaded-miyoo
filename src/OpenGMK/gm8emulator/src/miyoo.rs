@@ -183,19 +183,67 @@ fn game_key(pad: Pad, menu: bool) -> Option<Key> {
 }
 
 const MENU_HOLD: Duration = Duration::from_millis(1500);
+/// MENU released sooner than this, and not used as a modifier, asks for Game Switcher.
+const MENU_TAP: Duration = Duration::from_millis(500);
+/// How long the question for Game Switcher stays.
+const ASK_TIME: Duration = Duration::from_secs(15);
+
+/// Onion opens Game Switcher after the game if this file exists. Set by the Ports entry.
+fn switcher_flag() -> Option<&'static str> {
+    static FLAG: OnceLock<Option<String>> = OnceLock::new();
+    FLAG.get_or_init(|| std::env::var("RELOADED_SWITCHER").ok().filter(|p| !p.is_empty())).as_deref()
+}
+
+/// When each part of a save was last written: the game itself, then its summary for the load menu.
+static SAVED: Mutex<(Option<Instant>, Option<Instant>)> = Mutex::new((None, None));
+
+/// Called after a file of a save slot has been written completely.
+pub fn save_written(path: &std::path::Path) {
+    let mut saved = SAVED.lock().unwrap();
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("savc") => saved.0 = Some(Instant::now()),
+        Some("nfo") => saved.1 = Some(Instant::now()),
+        _ => (),
+    }
+}
+
+/// Whether a save that began after `since` is on disk, summary included.
+fn save_finished(since: Instant) -> bool {
+    let (game, summary) = *SAVED.lock().unwrap();
+    let Some(game) = game.filter(|t| *t > since) else { return false };
+    match summary.filter(|t| *t >= game) {
+        Some(summary) => summary.elapsed() > Duration::from_millis(500),
+        None => game.elapsed() > Duration::from_secs(4),
+    }
+}
+
+fn leave_to_switcher(flag: &str) -> ! {
+    if let Err(e) = std::fs::write(flag, "") {
+        eprintln!("[miyoo] {}: {}", flag, e);
+    }
+    unsafe { libc::sync() };
+    std::process::exit(0)
+}
 
 #[derive(Default)]
 struct Buttons {
     /// The key each held button pressed, to release that same key whatever has changed since.
     held: Vec<(Pad, Key)>,
     menu_since: Option<Instant>,
+    /// Since when the question for Game Switcher is on the screen.
+    asking: Option<Instant>,
     osk: Keyboard,
 }
 
 impl Buttons {
     fn event(&mut self, pad: Pad, down: bool) {
         if pad == Pad::Menu {
-            self.menu_since = down.then(Instant::now);
+            let since = std::mem::replace(&mut self.menu_since, down.then(Instant::now));
+            // A modifier's time is in the future, so it never counts as a tap.
+            let tap = since.and_then(|t| Instant::now().checked_duration_since(t)).is_some_and(|d| d < MENU_TAP);
+            if !down && tap {
+                self.menu_tap();
+            }
             return
         }
         if !down {
@@ -211,6 +259,7 @@ impl Buttons {
         if menu {
             // Used as a modifier, so holding it no longer quits.
             self.menu_since = Some(Instant::now() + Duration::from_secs(3600));
+            self.ask(None);
         }
         if !menu && self.osk.open {
             self.osk.press(pad);
@@ -220,7 +269,38 @@ impl Buttons {
         }
     }
 
+    fn ask(&mut self, since: Option<Instant>) {
+        if self.asking.is_some() != since.is_some() {
+            self.osk.dirty = true;
+        }
+        self.asking = since;
+    }
+
+    /// The first tap opens the game's own question about saving, the second leaves at once.
+    fn menu_tap(&mut self) {
+        let Some(flag) = switcher_flag() else { return };
+        if self.asking.is_some() {
+            eprintln!("[miyoo] MENU twice: Game Switcher without saving");
+            leave_to_switcher(flag);
+        }
+        self.ask(Some(Instant::now()));
+        if !self.osk.open {
+            events::push_input(InputEvent::KeyDown { key: Key::F5, text: None });
+            events::push_input(InputEvent::KeyUp { key: Key::F5 });
+        }
+    }
+
     fn tick(&mut self) {
+        if let (Some(since), Some(flag)) = (self.asking, switcher_flag()) {
+            if save_finished(since) {
+                eprintln!("[miyoo] saved: Game Switcher");
+                leave_to_switcher(flag);
+            }
+            // Once the save has begun, wait for its end.
+            if since.elapsed() > ASK_TIME && !SAVED.lock().unwrap().0.is_some_and(|t| t > since) {
+                self.ask(None);
+            }
+        }
         if self.menu_since.is_some_and(|t| Instant::now().checked_duration_since(t).is_some_and(|d| d > MENU_HOLD)) {
             eprintln!("[miyoo] MENU held: quitting");
             std::process::exit(0);
@@ -236,6 +316,32 @@ impl Buttons {
 }
 
 const OSK_ROWS: [&str; 4] = ["1234567890-.", "qwertyuiop?!", "asdfghjklñ,'", "zxcvbnmáéíóú"];
+
+/// Draws into a 640 pixel wide picture.
+fn draw_char(out: &mut [u32], x: usize, y: usize, scale: usize, c: char, colour: u32) {
+    let w = SCREEN_W as usize;
+    let glyph = font8x8::BASIC_FONTS.get(c).or_else(|| font8x8::LATIN_FONTS.get(c)).unwrap_or([0; 8]);
+    for (gy, bits) in glyph.iter().enumerate() {
+        for gx in (0..8).filter(|gx| bits >> gx & 1 != 0) {
+            for sy in 0..scale {
+                let at = (y + gy * scale + sy) * w + x + gx * scale;
+                out[at..at + scale].fill(colour);
+            }
+        }
+    }
+}
+
+/// The question for Game Switcher, in the black bar under the picture.
+fn draw_question(out: &mut [u32]) {
+    const TOP: usize = 424;
+    out[TOP * SCREEN_W as usize..].fill(0xFF10_1828);
+    let lines = [("Save to open Game Switcher", 0xFFFF_D040), ("MENU again: leave without saving", 0xFFE0_E8F0)];
+    for (n, (line, colour)) in lines.into_iter().enumerate() {
+        for (i, c) in line.chars().enumerate() {
+            draw_char(out, (SCREEN_W as usize - line.len() * 16) / 2 + i * 16, TOP + 8 + n * 24, 2, c, colour);
+        }
+    }
+}
 
 /// The on-screen keyboard, shown under the picture while the game asks for text.
 #[derive(Default)]
@@ -281,17 +387,7 @@ impl Keyboard {
         const TOP: usize = 360;
         let w = SCREEN_W as usize;
         out[TOP * w..].fill(0xFF10_1828);
-        let mut text = |x: usize, y: usize, scale: usize, c: char, colour: u32| {
-            let glyph = font8x8::BASIC_FONTS.get(c).or_else(|| font8x8::LATIN_FONTS.get(c)).unwrap_or([0; 8]);
-            for (gy, bits) in glyph.iter().enumerate() {
-                for gx in (0..8).filter(|gx| bits >> gx & 1 != 0) {
-                    for sy in 0..scale {
-                        let at = (y + gy * scale + sy) * w + x + gx * scale;
-                        out[at..at + scale].fill(colour);
-                    }
-                }
-            }
-        };
+        let mut text = |x, y, scale, c, colour| draw_char(out, x, y, scale, c, colour);
         for row in 0..4 {
             for col in 0..12 {
                 let on = (row, col) == (self.row, self.col);
@@ -393,6 +489,9 @@ fn screen_thread() {
             compose(&frame, &mut picture, buttons.osk.open);
             if buttons.osk.open {
                 buttons.osk.draw(&mut picture);
+            }
+            if buttons.asking.is_some() {
+                draw_question(&mut picture);
             }
             unsafe { show(sdl, screen, &picture, rotate) };
         }

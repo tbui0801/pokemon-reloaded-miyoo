@@ -4,5 +4,7 @@ APP=/mnt/SDCARD/App/PokemonReloaded
 GameName="Pokemon Reloaded"
 GameDir="../../../App/PokemonReloaded"
 GameDataFile="launch.sh"
+# Started this way, a tap on MENU opens Game Switcher.
+export RELOADED_SWITCHER=/mnt/SDCARD/.tmp_update/.runGameSwitcher
 cd "$APP" || exit 1
 exec sh "$APP/launch.sh"

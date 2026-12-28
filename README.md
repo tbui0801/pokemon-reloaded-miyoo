@@ -13,7 +13,7 @@ It runs the original GameMaker 8 game (The Last Beta 1.9.3.2) on a native engine
 
 - Worked in the emulator: new game, typing a name, walking, team and bag screens, saving and loading, a wild battle, music and sound, quitting
 - Not tested yet: choosing a starter, catching Pokémon, trainer battles, evolution, multiplayer
-- The build sets the game to English, using the translation that comes with the game. For Spanish, run `GAME_LANG=0 miyoo/build.sh` (`2` is Portuguese). On the card, the setting is the number in `App/PokemonReloaded/data/text/config.ini`
+- The build sets the game to English, using the translation that comes with the game. For Spanish, run `GAME_LANG=0 miyoo/build.sh` (`2` is Portuguese). On the card, the setting is the number in `App/PokemonReloaded/data/text/config.ini`. Saves keep the language they were made in
 
 ## Install
 
@@ -52,6 +52,8 @@ The game appears in Apps and in Ports. If it is missing from Ports, delete `Roms
 | B | Escape |
 | X | Skip the villains' meeting in the intro |
 | Y | Run from battle |
+
+**Tap MENU to open Game Switcher.** The game asks to save first; tap MENU again to leave without saving. This works when the game was started from Ports or Game Switcher, not from Apps.
 
 **Hold MENU alone for 1.5 seconds to quit without saving.**
 

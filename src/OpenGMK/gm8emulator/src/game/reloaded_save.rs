@@ -923,7 +923,7 @@ fn backup_failure(error: &SaveError) -> bool {
 }
 
 fn finish_save(path: &Path, bytes: &[u8], result: Result<(), SaveError>) -> io::Result<()> {
-    match result {
+    let written = match result {
         Ok(()) => Ok(()),
         Err(error) if backup_failure(&error) => {
             eprintln!(
@@ -933,7 +933,12 @@ fn finish_save(path: &Path, bytes: &[u8], result: Result<(), SaveError>) -> io::
             super::save_guard::write_file_atomic(path, bytes)
         },
         Err(error) => Err(save_error_io(error)),
+    };
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    if written.is_ok() {
+        crate::miyoo::save_written(path);
     }
+    written
 }
 
 fn save_part_checked(path: &Path, bytes: &[u8]) -> Option<Result<(), SaveError>> {
