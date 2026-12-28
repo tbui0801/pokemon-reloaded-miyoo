@@ -623,6 +623,20 @@ impl AudioManager {
         }
     }
 
+    /// The sounds that play until they are stopped.
+    pub fn looping(&self) -> Vec<i32> {
+        let music = self.multimedia_end.filter(|(_, end)| end.is_none()).map(|(id, _)| id);
+        self.end_times.iter().filter(|(_, end)| end.is_none()).map(|(id, _)| *id).chain(music).collect()
+    }
+
+    pub fn global_volume_bits(&self) -> u32 {
+        self.global_volume.load(Ordering::Acquire)
+    }
+
+    pub fn set_global_volume_bits(&self, bits: u32) {
+        self.global_volume.store(bits, Ordering::Release)
+    }
+
     pub fn state(&self) -> AudioState {
         AudioState {
             global_volume: self.global_volume.clone(),
@@ -635,6 +649,26 @@ impl AudioManager {
         self.global_volume = state.global_volume;
         self.end_times = state.end_times;
         self.multimedia_end = state.multimedia_end;
+    }
+}
+
+impl crate::asset::sound::FileType {
+    fn params(&self) -> Option<&SoundParams> {
+        match self {
+            Self::Midi(handle) => Some(&handle.params),
+            Self::Wav(handle) => Some(&handle.params),
+            _ => None,
+        }
+    }
+
+    pub fn volume_bits(&self) -> Option<u32> {
+        self.params().map(|p| p.volume.load(Ordering::Acquire))
+    }
+
+    pub fn set_volume_bits(&self, bits: u32) {
+        if let Some(params) = self.params() {
+            params.volume.store(bits, Ordering::Release);
+        }
     }
 }
 

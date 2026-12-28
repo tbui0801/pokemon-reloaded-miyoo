@@ -47,12 +47,14 @@ impl Mp3Player {
         if let Some((channels, sample_rate)) = details(Decoder::new(&file)) {
             let mut length = 0;
             let mut decoder = Decoder::new(&file);
-            while let Some(frame) = decoder.next() {
+            // The headers are enough for this. Decoding whole songs takes seconds on slow devices.
+            while let Some(frame) = decoder.peek() {
                 if let Frame::Audio(audio) = frame {
                     if audio.channels() == channels {
                         length += audio.sample_count();
                     }
                 }
+                decoder.skip();
             }
 
             let buffer = unsafe {

@@ -405,7 +405,27 @@ pub struct VertexBuffer {
 
 pub struct Renderer(Box<dyn RendererTrait>);
 
+/// An image made while the game runs, kept as the renderer stores it.
+pub struct DynamicImage {
+    pub id: u32,
+    pub rect: atlas::AtlasRect,
+    pub image: std::rc::Rc<dyn Any>,
+}
+
 pub trait RendererTrait {
+    /// While set, nothing is drawn or shown: the last picture stays.
+    fn set_skip(&mut self, _skip: bool) {}
+    /// How many images the game came with. Later ones have higher ids.
+    fn stock_images(&self) -> i32 {
+        i32::MAX
+    }
+    fn dynamic_images(&self) -> Vec<DynamicImage> {
+        Vec::new()
+    }
+    fn encode_image(&self, _image: &DynamicImage) -> Vec<u8> {
+        Vec::new()
+    }
+    fn restore_image(&mut self, _data: &[u8]) {}
     fn as_any(&self) -> &dyn Any;
     fn max_texture_size(&self) -> u32;
     fn push_atlases(&mut self, atl: atlas::AtlasBuilder) -> Result<(), String>;
@@ -1467,6 +1487,26 @@ impl Renderer {
 
     pub fn finish(&mut self, window_width: u32, window_height: u32, clear_colour: Colour) {
         self.0.finish(window_width, window_height, clear_colour)
+    }
+
+    pub fn set_skip(&mut self, skip: bool) {
+        self.0.set_skip(skip)
+    }
+
+    pub fn stock_images(&self) -> i32 {
+        self.0.stock_images()
+    }
+
+    pub fn dynamic_images(&self) -> Vec<DynamicImage> {
+        self.0.dynamic_images()
+    }
+
+    pub fn encode_image(&self, image: &DynamicImage) -> Vec<u8> {
+        self.0.encode_image(image)
+    }
+
+    pub fn restore_image(&mut self, data: &[u8]) {
+        self.0.restore_image(data)
     }
 
     pub fn state(&self) -> RendererState {

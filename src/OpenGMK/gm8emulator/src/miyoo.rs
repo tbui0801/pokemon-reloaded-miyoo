@@ -12,7 +12,7 @@ use ramen::{
 use std::{
     ffi::{c_char, c_int, c_void, CStr},
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Condvar, Mutex, OnceLock,
     },
     time::{Duration, Instant},
@@ -26,6 +26,10 @@ pub fn init() {
     // The window backend only checks that this is not null.
     events::set_native_window(std::ptr::NonNull::dangling().as_ptr(), SCREEN_W, SCREEN_H);
     scripted_input();
+    if std::fs::read_to_string(SCREEN_FILE).is_ok_and(|t| t.trim() == "0") {
+        FULL_SCREEN.store(false, Ordering::Relaxed);
+    }
+    unsafe { libc::signal(libc::SIGTERM, on_terminate as extern "C" fn(c_int) as libc::sighandler_t) };
     if std::env::var_os("MIYOO_HEADLESS").is_none() {
         std::thread::Builder::new().name("screen".into()).spawn(screen_thread).unwrap();
     }
@@ -169,60 +173,99 @@ fn game_key(pad: Pad, menu: bool) -> Option<Key> {
         (Pad::Left, true) => Key::Alpha4,
         (Pad::L1, true) => Key::Alpha5,
         (Pad::R1, true) => Key::Alpha6,
-        (Pad::L2, true) => Key::Alpha7,
-        (Pad::R2, true) => Key::Alpha8,
+        // MENU and R2 is fast forward, MENU and L2 full screen, so the menu of field abilities is on SELECT.
+        (Pad::Select, true) => Key::Alpha8,
         (Pad::A, true) => Key::A,
         (Pad::B, true) => Key::Escape,
         // Skips the long cutscenes.
         (Pad::X, true) => Key::D,
         (Pad::Y, true) => Key::E,
         (Pad::Start, true) => Key::F5,
-        (Pad::Select, true) => Key::P,
-        (Pad::Menu, _) => return None,
+        (Pad::Menu, _) | (Pad::R2 | Pad::L2, true) => return None,
     })
 }
 
 const MENU_HOLD: Duration = Duration::from_millis(1500);
-/// MENU released sooner than this, and not used as a modifier, asks for Game Switcher.
+/// MENU released sooner than this, and not used as a modifier, stores the state and leaves.
 const MENU_TAP: Duration = Duration::from_millis(500);
-/// How long the question for Game Switcher stays.
-const ASK_TIME: Duration = Duration::from_secs(15);
+/// Speed with fast forward on.
+const FAST: u32 = 3;
 
 /// Onion opens Game Switcher after the game if this file exists. Set by the Ports entry.
-fn switcher_flag() -> Option<&'static str> {
-    static FLAG: OnceLock<Option<String>> = OnceLock::new();
-    FLAG.get_or_init(|| std::env::var("RELOADED_SWITCHER").ok().filter(|p| !p.is_empty())).as_deref()
+fn switcher_flag() -> Option<String> {
+    std::env::var("RELOADED_SWITCHER").ok().filter(|p| !p.is_empty())
 }
 
-/// When each part of a save was last written: the game itself, then its summary for the load menu.
-static SAVED: Mutex<(Option<Instant>, Option<Instant>)> = Mutex::new((None, None));
+static FAST_FORWARD: AtomicBool = AtomicBool::new(false);
+
+/// How many times faster than normal the game runs.
+pub fn speed() -> u32 {
+    if FAST_FORWARD.load(Ordering::Relaxed) { FAST } else { 1 }
+}
+
+/// Holds 0 to keep the shape of the picture, with black bars above and below.
+const SCREEN_FILE: &str = "data/fullscreen.txt";
+static FULL_SCREEN: AtomicBool = AtomicBool::new(true);
+
+fn toggle_full_screen() {
+    let full = !FULL_SCREEN.fetch_xor(true, Ordering::Relaxed);
+    let _ = std::fs::write(SCREEN_FILE, if full { "1" } else { "0" });
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Leave {
+    /// Only store the state: the device is going to sleep, and may be turned off from there.
+    Stay,
+    Quit,
+    Switcher,
+}
+
+/// Asks the game to store its state, see `resume.rs`.
+static STORE: Mutex<Option<(Instant, Leave)>> = Mutex::new(None);
+static LAST_PRESS: Mutex<Option<Instant>> = Mutex::new(None);
+static TERMINATED: AtomicBool = AtomicBool::new(false);
+
+fn request(leave: Leave) {
+    let mut store = STORE.lock().unwrap();
+    if store.map_or(true, |(_, l)| l == Leave::Stay) {
+        *store = Some((Instant::now(), leave));
+    }
+}
+
+/// Since when the state should be stored, and whether to leave after that.
+pub fn store_request() -> Option<(Instant, bool)> {
+    STORE.lock().unwrap().map(|(since, leave)| (since, leave != Leave::Stay))
+}
+
+pub fn last_press() -> Option<Instant> {
+    *LAST_PRESS.lock().unwrap()
+}
+
+/// The state has been stored.
+pub fn stored(leave: bool) {
+    let request = STORE.lock().unwrap().take();
+    if leave {
+        if let (Some((_, Leave::Switcher)), Some(flag)) = (request, switcher_flag()) {
+            if let Err(e) = std::fs::write(&flag, "") {
+                eprintln!("[miyoo] {}: {}", flag, e);
+            }
+        }
+        unsafe { libc::sync() };
+        eprintln!("[miyoo] leaving");
+        std::process::exit(0);
+    }
+}
 
 /// Called after a file of a save slot has been written completely.
 pub fn save_written(path: &std::path::Path) {
-    let mut saved = SAVED.lock().unwrap();
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("savc") => saved.0 = Some(Instant::now()),
-        Some("nfo") => saved.1 = Some(Instant::now()),
-        _ => (),
+    // Whatever was stored when the device last slept is older than this save.
+    if path.extension().is_some_and(|e| e == "savc") {
+        crate::resume::forget();
     }
 }
 
-/// Whether a save that began after `since` is on disk, summary included.
-fn save_finished(since: Instant) -> bool {
-    let (game, summary) = *SAVED.lock().unwrap();
-    let Some(game) = game.filter(|t| *t > since) else { return false };
-    match summary.filter(|t| *t >= game) {
-        Some(summary) => summary.elapsed() > Duration::from_millis(500),
-        None => game.elapsed() > Duration::from_secs(4),
-    }
-}
-
-fn leave_to_switcher(flag: &str) -> ! {
-    if let Err(e) = std::fs::write(flag, "") {
-        eprintln!("[miyoo] {}: {}", flag, e);
-    }
-    unsafe { libc::sync() };
-    std::process::exit(0)
+extern "C" fn on_terminate(_: c_int) {
+    TERMINATED.store(true, Ordering::Relaxed);
 }
 
 #[derive(Default)]
@@ -230,8 +273,7 @@ struct Buttons {
     /// The key each held button pressed, to release that same key whatever has changed since.
     held: Vec<(Pad, Key)>,
     menu_since: Option<Instant>,
-    /// Since when the question for Game Switcher is on the screen.
-    asking: Option<Instant>,
+    leaving: bool,
     osk: Keyboard,
 }
 
@@ -242,7 +284,9 @@ impl Buttons {
             // A modifier's time is in the future, so it never counts as a tap.
             let tap = since.and_then(|t| Instant::now().checked_duration_since(t)).is_some_and(|d| d < MENU_TAP);
             if !down && tap {
-                self.menu_tap();
+                self.leaving = true;
+                self.osk.dirty = true;
+                request(Leave::Switcher);
             }
             return
         }
@@ -259,8 +303,18 @@ impl Buttons {
         if menu {
             // Used as a modifier, so holding it no longer quits.
             self.menu_since = Some(Instant::now() + Duration::from_secs(3600));
-            self.ask(None);
         }
+        if menu && pad == Pad::R2 {
+            FAST_FORWARD.fetch_xor(true, Ordering::Relaxed);
+            self.osk.dirty = true;
+            return
+        }
+        if menu && pad == Pad::L2 {
+            toggle_full_screen();
+            self.osk.dirty = true;
+            return
+        }
+        *LAST_PRESS.lock().unwrap() = Some(Instant::now());
         if !menu && self.osk.open {
             self.osk.press(pad);
         } else if let Some(key) = game_key(pad, menu) {
@@ -269,40 +323,16 @@ impl Buttons {
         }
     }
 
-    fn ask(&mut self, since: Option<Instant>) {
-        if self.asking.is_some() != since.is_some() {
-            self.osk.dirty = true;
-        }
-        self.asking = since;
-    }
-
-    /// The first tap opens the game's own question about saving, the second leaves at once.
-    fn menu_tap(&mut self) {
-        let Some(flag) = switcher_flag() else { return };
-        if self.asking.is_some() {
-            eprintln!("[miyoo] MENU twice: Game Switcher without saving");
-            leave_to_switcher(flag);
-        }
-        self.ask(Some(Instant::now()));
-        if !self.osk.open {
-            events::push_input(InputEvent::KeyDown { key: Key::F5, text: None });
-            events::push_input(InputEvent::KeyUp { key: Key::F5 });
-        }
-    }
-
     fn tick(&mut self) {
-        if let (Some(since), Some(flag)) = (self.asking, switcher_flag()) {
-            if save_finished(since) {
-                eprintln!("[miyoo] saved: Game Switcher");
-                leave_to_switcher(flag);
-            }
-            // Once the save has begun, wait for its end.
-            if since.elapsed() > ASK_TIME && !SAVED.lock().unwrap().0.is_some_and(|t| t > since) {
-                self.ask(None);
+        if TERMINATED.load(Ordering::Relaxed) {
+            request(Leave::Quit);
+            if store_request().is_some_and(|(since, _)| since.elapsed() > Duration::from_secs(4)) {
+                std::process::exit(0);
             }
         }
         if self.menu_since.is_some_and(|t| Instant::now().checked_duration_since(t).is_some_and(|d| d > MENU_HOLD)) {
             eprintln!("[miyoo] MENU held: quitting");
+            crate::resume::forget();
             std::process::exit(0);
         }
         let open = crate::touch_controls::text_entry_open();
@@ -331,15 +361,15 @@ fn draw_char(out: &mut [u32], x: usize, y: usize, scale: usize, c: char, colour:
     }
 }
 
-/// The question for Game Switcher, in the black bar under the picture.
-fn draw_question(out: &mut [u32]) {
-    const TOP: usize = 424;
-    out[TOP * SCREEN_W as usize..].fill(0xFF10_1828);
-    let lines = [("Save to open Game Switcher", 0xFFFF_D040), ("MENU again: leave without saving", 0xFFE0_E8F0)];
-    for (n, (line, colour)) in lines.into_iter().enumerate() {
-        for (i, c) in line.chars().enumerate() {
-            draw_char(out, (SCREEN_W as usize - line.len() * 16) / 2 + i * 16, TOP + 8 + n * 24, 2, c, colour);
-        }
+/// One line at the bottom of the screen.
+fn draw_note(out: &mut [u32], line: &str, right: bool) {
+    let space = SCREEN_W as usize - line.len() * 16;
+    let x = if right { space - 12 } else { space / 2 };
+    for y in 436..464 {
+        out[y * SCREEN_W as usize + x - 8..][..line.len() * 16 + 16].fill(0xFF10_1828);
+    }
+    for (i, c) in line.chars().enumerate() {
+        draw_char(out, x + i * 16, 442, 2, c, 0xFFFF_D040);
     }
 }
 
@@ -463,6 +493,10 @@ fn screen_thread() {
                     if log_keys {
                         eprintln!("[miyoo] key {} {:?} {}", event.sym, pad, if kind == 2 { "down" } else { "up" });
                     }
+                    // The power button: a short press sleeps, a long one turns the device off.
+                    if event.sym == 320 && kind == 2 {
+                        request(Leave::Stay);
+                    }
                     if let Some(pad) = pad {
                         buttons.event(pad, kind == 2);
                     }
@@ -490,16 +524,59 @@ fn screen_thread() {
             if buttons.osk.open {
                 buttons.osk.draw(&mut picture);
             }
-            if buttons.asking.is_some() {
-                draw_question(&mut picture);
+            if buttons.leaving {
+                picture[424 * SCREEN_W as usize..].fill(0xFF10_1828);
+                draw_note(&mut picture, "Keeping your place...", false);
+            } else if speed() > 1 && !buttons.osk.open {
+                draw_note(&mut picture, ">> 3x", true);
             }
             unsafe { show(sdl, screen, &picture, rotate) };
         }
     }
 }
 
+/// Mixes two pixels, `t` of 256 parts from `b`.
+fn mix(a: u32, b: u32, t: u32) -> u32 {
+    let rb = ((a & 0xFF00FF) * (256 - t) + (b & 0xFF00FF) * t) >> 8 & 0xFF00FF;
+    let g = ((a & 0xFF00) * (256 - t) + (b & 0xFF00) * t) >> 8 & 0xFF00;
+    0xFF00_0000 | rb | g
+}
+
+/// Fills the whole screen. The picture is wider than the screen, so it becomes taller. A line that
+/// falls on two of the picture is a mix of both, or some lines would look thicker than others.
+fn stretch(frame: &Frame, out: &mut [u32]) {
+    let (sw, sh) = (SCREEN_W as usize, SCREEN_H as usize);
+    let mut last = None;
+    for (y, line) in (0..sh).map(|y| (y, y * sw)) {
+        // In parts of `sh` of a line of the picture.
+        let (from, to) = (y * frame.h, (y + 1) * frame.h);
+        let first = from / sh;
+        let second = ((to - 1) / sh).min(first + 1);
+        let part = if second > first { ((to - second * sh) * 256 / (to - from)) as u32 } else { 0 };
+        if last == Some((first, part)) && part == 0 {
+            out.copy_within(line - sw..line, line);
+            continue
+        }
+        last = Some((first, part));
+        let a = &frame.px[first * frame.w..][..frame.w];
+        let b = &frame.px[second * frame.w..][..frame.w];
+        let pixel = |i: usize| if part == 0 || a[i] == b[i] { a[i] | 0xFF00_0000 } else { mix(a[i], b[i], part) };
+        let line = &mut out[line..line + sw];
+        if sw == frame.w {
+            line.iter_mut().enumerate().for_each(|(i, d)| *d = pixel(i));
+        } else if sw == frame.w * 2 {
+            line.chunks_exact_mut(2).enumerate().for_each(|(i, d)| d.fill(pixel(i)));
+        } else {
+            line.iter_mut().enumerate().for_each(|(x, d)| *d = pixel(x * frame.w / sw));
+        }
+    }
+}
+
 /// Scales a frame to the largest size that fits, centred. With the keyboard open it goes to the top.
 fn compose(frame: &Frame, out: &mut [u32], top: bool) {
+    if !top && FULL_SCREEN.load(Ordering::Relaxed) {
+        return stretch(frame, out)
+    }
     let (sw, sh) = (SCREEN_W as usize, if top { 360 } else { SCREEN_H as usize });
     let (w, h) = if frame.w * sh > frame.h * sw { (sw, frame.h * sw / frame.w) } else { (frame.w * sh / frame.h, sh) };
     let (x0, y0) = ((sw - w) / 2, (sh - h) / 2);
@@ -591,6 +668,11 @@ fn scripted_input() {
 }
 
 static FRAME: AtomicU32 = AtomicU32::new(0);
+
+/// A frame of the game that is not shown, because of fast forward.
+pub fn skipped() {
+    stats(FRAME.fetch_add(1, Ordering::Relaxed));
+}
 
 /// Hands a finished frame to the screen thread; if that is still busy, the older frame is dropped.
 /// With `MIYOO_DUMP=dir:every` some frames are also written out as PPM files, for tests.

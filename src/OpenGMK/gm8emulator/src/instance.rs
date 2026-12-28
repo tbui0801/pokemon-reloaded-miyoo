@@ -89,7 +89,8 @@ pub struct Instance {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Field {
     Single(Value),
-    Array(HashMap<u32, Value>),
+    /// Shared between copies until one of them is written to, so copying a state is cheap.
+    Array(Rc<HashMap<u32, Value>>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -375,7 +376,7 @@ impl Field {
             i => {
                 let mut array = HashMap::new();
                 array.insert(i, value);
-                Self::Array(array)
+                Self::Array(Rc::new(array))
             },
         }
     }
@@ -407,11 +408,11 @@ impl Field {
                     let mut array = HashMap::with_capacity(2);
                     array.insert(0, v.clone());
                     array.insert(i, value);
-                    *self = Self::Array(array);
+                    *self = Self::Array(Rc::new(array));
                 },
             },
             Self::Array(m) => {
-                m.insert(index, value);
+                Rc::make_mut(m).insert(index, value);
             },
         }
     }

@@ -3,7 +3,7 @@
 
 use super::{
     atlas::{AtlasBuilder, AtlasRef},
-    mat4mult, AtlasRect, BlendType, CrtSettings, Fog, GbSettings, Light, PrimitiveBuilder, PrimitiveShape,
+    mat4mult, AtlasRect, BlendType, CrtSettings, DynamicImage, Fog, GbSettings, Light, PrimitiveBuilder, PrimitiveShape,
     PrimitiveType, RendererOptions, RendererTrait, SavedTexture, Scaling, Vertex, VertexBuffer,
 };
 use crate::{
@@ -340,6 +340,7 @@ pub struct RendererImpl {
     zbuf_trashed: bool,
     circle_precision: i32,
     vsync: Cell<bool>,
+    skip: bool,
     primitive_2d: PrimitiveBuilder,
     primitive_3d: PrimitiveBuilder,
 }
@@ -403,6 +404,7 @@ impl RendererImpl {
             zbuf_trashed: false,
             circle_precision: 24,
             vsync: Cell::new(options.vsync),
+            skip: false,
             primitive_2d: PrimitiveBuilder::new(white, PrimitiveType::PointList, false),
             primitive_3d: PrimitiveBuilder::new(white, PrimitiveType::PointList, false),
         };
@@ -552,6 +554,9 @@ impl RendererImpl {
     }
 
     fn blit(&mut self, image: &Image, x: [f64; 2], y: [f64; 2], u: [f64; 2], v: [f64; 2], shade: Shade) {
+        if self.skip {
+            return
+        }
         let (cx0, cy0, cx1, cy1) = self.clip();
         let Some(h) = axis(x[0], x[1], u[0], u[1], image.w, cx0, cx1) else { return };
         let Some(v) = axis(y[0], y[1], v[0], v[1], image.h, cy0, cy1) else { return };
@@ -596,6 +601,9 @@ impl RendererImpl {
     }
 
     fn fill(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, colour: [f32; 4]) {
+        if self.skip {
+            return
+        }
         let [a, _, c, _, e, f] = self.affine;
         let (cx0, cy0, cx1, cy1) = self.clip();
         let Some(h) = axis(a * x1 + c, a * x2 + c, 0.0, 1.0, 1, cx0, cx1) else { return };
@@ -614,7 +622,7 @@ impl RendererImpl {
     }
 
     fn draw_vertices(&mut self, id: u32, shape: PrimitiveShape, vertices: &[Vertex]) {
-        let Some(first) = vertices.first() else { return };
+        let Some(first) = vertices.first().filter(|_| !self.skip) else { return };
         // An x coordinate below zero marks a vertex without a texture.
         let image = if first.tex_coord[0] < 0.0 || first.tex_coord[0].is_nan() {
             None
@@ -759,6 +767,73 @@ impl RendererImpl {
 }
 
 impl RendererTrait for RendererImpl {
+    fn set_skip(&mut self, skip: bool) {
+        self.skip = skip;
+    }
+
+    fn stock_images(&self) -> i32 {
+        self.stock as i32
+    }
+
+    fn dynamic_images(&self) -> Vec<DynamicImage> {
+        (self.stock..self.slots.len())
+            .filter_map(|i| match (&self.slots[i], self.rects[i]) {
+                (Slot::Owned(image), Some(rect)) => Some(DynamicImage { id: i as u32, rect, image: image.clone() }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn encode_image(&self, image: &DynamicImage) -> Vec<u8> {
+        let Some(px) = image.image.downcast_ref::<Image>() else { return Vec::new() };
+        let mut out = Vec::with_capacity(px.px.bytes() + 32);
+        let r = &image.rect;
+        for v in [image.id, px.w as u32, px.h as u32, r.origin_x.to_bits(), r.origin_y.to_bits()] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        match &px.px {
+            Pixels::Argb(p) => {
+                out.push(0);
+                out.extend(p.iter().flat_map(|p| p.to_le_bytes()));
+            },
+            Pixels::Palette(palette, index) => {
+                out.push(1);
+                out.extend(palette.iter().flat_map(|p| p.to_le_bytes()));
+                out.extend_from_slice(index);
+            },
+        }
+        out
+    }
+
+    fn restore_image(&mut self, data: &[u8]) {
+        if data.len() < 21 {
+            return
+        }
+        let word = |i: usize| u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        let (id, w, h) = (word(0) as usize, word(4) as i32, word(8) as i32);
+        let argb = |b: &[u8]| b.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect::<Vec<_>>();
+        let (body, count) = (&data[21..], w as usize * h as usize);
+        let px = if data[20] == 0 && body.len() == count * 4 {
+            Pixels::Argb(argb(body))
+        } else if data[20] == 1 && body.len() == count + 1024 {
+            let mut palette = Box::new([0; 256]);
+            palette.copy_from_slice(&argb(&body[..1024]));
+            Pixels::Palette(palette, body[1024..].to_vec())
+        } else {
+            return
+        };
+        if id < self.stock {
+            return
+        }
+        while self.slots.len() <= id {
+            self.slots.push(Slot::Empty);
+            self.rects.push(None);
+        }
+        self.slots[id] = Slot::Owned(Rc::new(Image { w, h, px }));
+        let (origin_x, origin_y) = (f32::from_bits(word(12)), f32::from_bits(word(16)));
+        self.rects[id] = Some(AtlasRect { atlas_id: id as u32, x: 0, y: 0, w, h, origin_x, origin_y });
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -1215,6 +1290,9 @@ impl RendererTrait for RendererImpl {
     fn flush_queue(&mut self) {}
 
     fn present(&mut self, window_width: u32, window_height: u32, scaling: Scaling) {
+        if self.skip {
+            return crate::miyoo::skipped()
+        }
         let screen = self.screen();
         crate::miyoo::present(&screen.px, screen.w, screen.h, window_width, window_height, scaling);
     }
@@ -1436,7 +1514,7 @@ impl RendererTrait for RendererImpl {
     fn clear_view(&mut self, colour: Colour, alpha: f64) {
         let p = pack_colour(colour, alpha);
         let (x0, y0, x1, y1) = self.clip();
-        if x0 < x1 {
+        if x0 < x1 && !self.skip {
             for y in y0..y1 {
                 let base = (y * self.target.w) as usize;
                 self.target.px[base + x0 as usize..base + x1 as usize].fill(p);

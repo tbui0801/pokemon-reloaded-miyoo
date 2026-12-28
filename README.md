@@ -45,17 +45,23 @@ The game appears in Apps and in Ports. If it is missing from Ports, delete `Roms
 | Hold MENU and press | Action |
 |---|---|
 | START | Save |
-| SELECT | Trainer card |
+| R2 | Fast forward on or off (3x) |
+| L2 | Full screen on or off |
+| SELECT | Field abilities (key 8) |
 | Up, right, down, left | Keys 1 to 4 (field moves, or team in battle) |
-| L1, R1, L2, R2 | Keys 5 to 8 |
+| L1, R1 | Keys 5 and 6 |
 | A | Registered item |
 | B | Escape |
 | X | Skip the villains' meeting in the intro |
 | Y | Run from battle |
 
-**Tap MENU to open Game Switcher.** The game asks to save first; tap MENU again to leave without saving. This works when the game was started from Ports or Game Switcher, not from Apps.
+**Tap MENU to open Game Switcher.** The game keeps your place and goes on from there the next time it starts. If you leave during a conversation or cutscene, it goes on from just before that began. This works when the game was started from Ports or Game Switcher, not from Apps. Your place is also kept when the device goes to sleep or turns off.
 
-**Hold MENU alone for 1.5 seconds to quit without saving.**
+Keeping your place is not a save, and an update of the game can make it unusable, so still save in the game.
+
+**Hold MENU alone for 1.5 seconds to quit without saving or keeping your place.**
+
+Fast forward gains less in battles, where the game's own scripts take most of the time. Full screen stretches the 16:9 picture to the 4:3 screen; without it there are black bars above and below.
 
 When the game asks for text, a keyboard opens: A types, B deletes, X is space, Y is shift and START accepts.
 
@@ -67,6 +73,7 @@ The changes to the engine are in `src/OpenGMK/gm8emulator/src`:
 
 - `render/soft.rs`: a software renderer, because the Miyoo has no 3D graphics chip
 - `miyoo.rs`: screen, buttons, sound and the on-screen keyboard, through the device's SDL 1.2
+- `resume.rs`: keeps your place when you leave the game
 - `pack.rs` and `media.rs`: the game is converted on your computer into two archives, so that rooms, scripts and pictures load when needed and memory stays low
 
 The build and test scripts are in `miyoo/`. `miyoo/test/play.sh` plays the result under qemu.

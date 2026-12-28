@@ -313,7 +313,11 @@ pub fn run_game(args: Vec<String>) -> i32 {
             components.replay(replay, output_bin, start_save_path.as_ref())
         } else {
             components.clock = if spoof_time { time_now } else { GameClock::StartupEpoch(std::time::Instant::now()) };
-            components.run()
+            let result = components.run();
+            // The game was ended from its own menu, so the next start is a normal one.
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            crate::resume::forget();
+            result
         };
         for file in files_to_delete.into_iter() {
             std::fs::remove_file(file).ok();

@@ -30,6 +30,16 @@ pub struct Compiler {
 }
 
 impl Compiler {
+    /// The field names registered from the given position on.
+    pub fn fields_from(&self, start: usize) -> &[Box<[u8]>] {
+        &self.fields[start..]
+    }
+
+    /// Registers more field names, in this order.
+    pub fn add_fields(&mut self, fields: Vec<Box<[u8]>>) {
+        self.fields.extend(fields);
+    }
+
     /// Create a compiler.
     pub fn new() -> Self {
         Self {

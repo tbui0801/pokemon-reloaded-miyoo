@@ -556,6 +556,7 @@ impl Game {
 
     pub fn screen_redraw(&mut self, args: &[Value]) -> gml::Result<Value> {
         expect_args!(args, [])?;
+        self.renderer.set_skip(false);
         // The extra interpolation frame is already inside a draw; redrawing recursively would
         // present twice and run the whole draw path again.
         if self.interp_draw {
@@ -575,6 +576,7 @@ impl Game {
 
     pub fn screen_refresh(&mut self, args: &[Value]) -> gml::Result<Value> {
         expect_args!(args, [])?;
+        self.renderer.set_skip(false);
         if self.interp_draw {
             return Ok(Default::default())
         }
@@ -5905,6 +5907,8 @@ impl Game {
                 let duration = std::time::Duration::from_millis(millis);
                 match self.play_type {
                     PlayType::Normal => {
+                        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+                        let duration = duration / crate::miyoo::speed();
                         datetime::sleep(duration);
                         self.process_window_events();
                     },
@@ -9518,6 +9522,8 @@ impl Game {
                 },
                 _ => return Ok(0.into()),
             };
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            self.resume.sound_files.insert(sound_id, (fname.to_string(), kind, preload));
             Ok(1.into())
         } else {
             Err(gml::Error::FunctionError("sound_replace".into(), "Trying to replace non-existing sound.".into()))
@@ -10290,6 +10296,11 @@ impl Game {
         if let Some(object) = self.assets.objects.get_asset_mut(object_index) {
             object.events[ev_type as usize].remove(&(ev_number as u32));
             self.refresh_event_holders();
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            self.resume.events.insert(
+                (object_index, ev_type, ev_number),
+                crate::resume::ChangedEvent { cleared: true, added: Vec::new() },
+            );
         }
         Ok(Default::default())
     }
@@ -10301,6 +10312,8 @@ impl Game {
                 Ok(instrs) => instrs,
                 Err(e) => return Err(gml::Error::FunctionError("object_event_add".into(), e.message)),
             };
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            self.resume.events.entry((object_index, ev_type, ev_number)).or_default().added.push(code.as_ref().to_vec());
             let object_event_map = &mut object.events[ev_type as usize];
             match object_event_map.get_mut(&(ev_number as u32)) {
                 Some(tree) => {

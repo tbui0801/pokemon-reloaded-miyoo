@@ -244,6 +244,10 @@ pub struct Game {
     pub battle_wait_since: Option<std::time::Instant>,
     pub battle_wait_sample: Option<u32>,
     pub battle_snapshot: Option<online_snapshot::OnlineSnapshot>,
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    pub resume: crate::resume::Resume,
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    pub fast_frame: u32,
     pub uninit_fields_are_zero: bool,
     pub uninit_args_are_zero: bool,
     pub swap_creation_events: bool,
@@ -1558,6 +1562,10 @@ impl Game {
             battle_wait_since: None,
             battle_wait_sample: None,
             battle_snapshot: None,
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            resume: Default::default(),
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            fast_frame: 0,
             last_instance_id,
             last_tile_id,
             uninit_fields_are_zero: settings.zero_uninitialized_vars,
@@ -1693,6 +1701,10 @@ impl Game {
     }
 
     pub fn refresh_event_holders(&mut self) {
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        if self.resume.restoring {
+            return
+        }
         // It might be better to not redo the entire holder list from scratch?
 
         // Clear holder lists
@@ -1773,7 +1785,7 @@ impl Game {
         }
     }
 
-    fn resize_window(&mut self, width: u32, height: u32) {
+    pub fn resize_window(&mut self, width: u32, height: u32) {
         // GameMaker only actually resizes the window if the expected (unscaled) size is changing.
         if self.unscaled_width != width || self.unscaled_height != height {
             self.unscaled_width = width;
@@ -2853,6 +2865,13 @@ impl Game {
         // actually gets rendered (instead of moving forward for one frame and snapping back).
 
         // Draw everything, including running draw events
+        // Fast forward shows one frame in three. Only this drawing is left out: when a script draws or
+        // waits by itself, what it has drawn must be seen.
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        {
+            self.fast_frame = (self.fast_frame + 1) % crate::miyoo::speed();
+            self.renderer.set_skip(self.fast_frame != 0);
+        }
         if self.auto_draw {
             self.draw()?;
         }
@@ -2889,6 +2908,7 @@ impl Game {
             self.renderer.set_gb_inverted(self.gb_menu_palette());
             self.renderer.present(self.window_inner_size.0, self.window_inner_size.1, self.scaling);
         }
+        self.renderer.set_skip(false);
 
         self.reloaded_online.tick(&self.room, &self.assets);
 
@@ -6107,6 +6127,11 @@ impl Game {
         // Opens and closes the on-screen keyboard.
         #[cfg(all(target_os = "linux", target_arch = "arm"))]
         crate::touch_controls::set_text_entry(self.text_entry_open());
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        {
+            crate::resume::while_waiting(self);
+            self.renderer.set_skip(false);
+        }
         self.window.poll_events();
         // Apply releases a previous poll deferred, then snapshot the held state so a press and
         // its release landing in the SAME poll still leaves the button "held" for this poll
@@ -6312,8 +6337,17 @@ impl Game {
         let game_directory = self.decode_str(self.program_directory.as_ref()).into_owned();
         crate::mods::prepare(&game_directory);
         self.apply_visual_settings(std::path::Path::new(&game_directory));
-        self.init()?;
-        handle_scene_change!(self);
+        #[cfg(all(target_os = "linux", target_arch = "arm"))]
+        let resumed = {
+            crate::resume::boot(self);
+            crate::resume::restore(self)
+        };
+        #[cfg(not(all(target_os = "linux", target_arch = "arm")))]
+        let resumed = false;
+        if !resumed {
+            self.init()?;
+            handle_scene_change!(self);
+        }
 
         // The launcher pins this through `video.conf`; a desktop user can set `OPENGMK_RENDER`.
         // Read it here because the launcher and the engine share one process.
@@ -6360,6 +6394,11 @@ impl Game {
                 break Ok(self.run_game_end_events()?);
             }
             self.process_window_events();
+            #[cfg(all(target_os = "linux", target_arch = "arm"))]
+            {
+                crate::resume::between_frames(self);
+                self.resume.in_frame = true;
+            }
 
             // Test-only savestate hotkeys for the netplay determinism check.
             #[cfg(not(target_os = "android"))]
@@ -6529,6 +6568,10 @@ impl Game {
                     }
                 }
                 handle_scene_change!(self);
+                #[cfg(all(target_os = "linux", target_arch = "arm"))]
+                {
+                    self.resume.in_frame = false;
+                }
 
                 // Exit if the window was closed by the user, such as by pressing 'X'
                 if self.close_requested {
@@ -6552,6 +6595,8 @@ impl Game {
                 self.frame_counter += 1;
                 step_frames += 1;
 
+                #[cfg(all(target_os = "linux", target_arch = "arm"))]
+                let duration = duration / crate::miyoo::speed();
                 if let (Some(time), true) = (duration.checked_sub(diff), self.frame_limiter) {
                     gml::datetime::sleep(time);
                     time_now += duration;

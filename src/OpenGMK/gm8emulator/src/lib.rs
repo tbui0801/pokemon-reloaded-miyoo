@@ -23,6 +23,8 @@ mod math;
 mod mods;
 #[cfg(all(target_os = "linux", target_arch = "arm"))]
 pub mod miyoo;
+#[cfg(all(target_os = "linux", target_arch = "arm"))]
+mod resume;
 #[cfg(unix)]
 pub mod media;
 pub mod pack;

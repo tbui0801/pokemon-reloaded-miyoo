@@ -543,23 +543,15 @@ impl Serialize for TileList {
 }
 
 fn defrag(list: &[usize]) -> Vec<usize> {
-    let mut output = Vec::with_capacity(list.len());
-    for i in list.iter() {
-        output.push(list.iter().copied().filter(|x| x < i).count())
-    }
-    output
+    let mut sorted = list.to_vec();
+    sorted.sort_unstable();
+    list.iter().map(|i| sorted.partition_point(|x| x < i)).collect()
 }
 
 fn defrag_map(map: &HashMap<i32, Vec<usize>>, all_insts: &[usize]) -> HashMap<i32, Vec<usize>> {
-    let mut output = HashMap::new();
-    for (obj_id, in_vec) in map.iter() {
-        let mut out_vec = Vec::with_capacity(in_vec.len());
-        for i in in_vec.iter() {
-            out_vec.push(all_insts.iter().copied().filter(|x| x < i).count())
-        }
-        output.insert(*obj_id, out_vec);
-    }
-    output
+    let mut sorted = all_insts.to_vec();
+    sorted.sort_unstable();
+    map.iter().map(|(id, list)| (*id, list.iter().map(|i| sorted.partition_point(|x| x < i)).collect())).collect()
 }
 
 // TODO: Maybe preallocating order/draw_order would increase perf - test this!
