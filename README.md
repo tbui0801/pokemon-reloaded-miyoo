@@ -13,7 +13,7 @@ It runs the original GameMaker 8 game (The Last Beta 1.9.3.2) on a native engine
 
 - Worked in the emulator: new game, typing a name, walking, team and bag screens, saving and loading, a wild battle, music and sound, quitting
 - Not tested yet: choosing a starter, catching Pokémon, trainer battles, evolution, multiplayer
-- The game is in Spanish only
+- The build sets the game to English, using the translation that comes with the game. For Spanish, run `GAME_LANG=0 miyoo/build.sh` (`2` is Portuguese). On the card, the setting is the number in `App/PokemonReloaded/data/text/config.ini`
 
 ## Install
 

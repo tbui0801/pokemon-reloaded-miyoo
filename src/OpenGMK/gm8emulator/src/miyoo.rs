@@ -302,7 +302,7 @@ impl Keyboard {
                 text(x, y, 2, self.char_at(row, col), if on { 0xFFFF_D040 } else { 0xFFE0_E8F0 });
             }
         }
-        let help = "A escribir  B borrar  X espacio  Y mayusculas  START aceptar";
+        let help = "A type  B delete  X space  Y shift  START accept";
         for (i, c) in help.chars().enumerate() {
             text(80 + i * 8, TOP + 107, 1, c, 0xFF90_A0B0);
         }
